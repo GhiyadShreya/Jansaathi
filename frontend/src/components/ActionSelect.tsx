@@ -167,7 +167,6 @@ export const ActionSelect: React.FC<ActionSelectProps> = ({ language, onSelect }
           style={{ background: 'radial-gradient(circle, rgba(255,107,53,0.3) 0%, transparent 70%)', width: '130%', height: '130%', left: '-15%', top: '-15%' }} />
         <GLBAvatar
           ref={avatarRef}
-          glbUrl="/avatar.glb"
           mood={avatarPhase === 'center' ? 'happy' : 'neutral'}
           gesture={currentGesture}
           speakText={currentSpeakText}

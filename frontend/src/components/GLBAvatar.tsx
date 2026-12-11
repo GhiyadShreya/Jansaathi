@@ -11,7 +11,12 @@
  */
 
 import React, { useEffect, useRef, useState, useImperativeHandle, forwardRef } from 'react';
+import { UserRound } from 'lucide-react';
 import { buildVisemesFromAudio } from '../utils/visemes';
+import { useLowDataMode } from '../utils/lowData';
+
+/** Textures resized to 1024 px and converted to WebP (9.2 MB → 3.3 MB). The original avatar.glb is kept as the source. */
+export const AVATAR_GLB_URL = '/avatar.min.glb';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -83,8 +88,8 @@ function buildSpeechCue(text: string, durationMs: number) {
 // Component
 // ---------------------------------------------------------------------------
 
-export const GLBAvatar = forwardRef<GLBAvatarHandle, GLBAvatarProps>(({
-  glbUrl       = '/avatar.glb',
+const GLBAvatarInner = forwardRef<GLBAvatarHandle, GLBAvatarProps>(({
+  glbUrl       = AVATAR_GLB_URL,
   isSpeaking   = false,
   mood         = 'neutral',
   gesture      = null,
@@ -331,6 +336,33 @@ export const GLBAvatar = forwardRef<GLBAvatarHandle, GLBAvatarProps>(({
           <span>⚠️ Avatar unavailable</span>
         </div>
       )}
+    </div>
+  );
+});
+
+GLBAvatarInner.displayName = 'GLBAvatarInner';
+
+/**
+ * In low-data mode the 3D model is never downloaded: a static badge is shown instead,
+ * the ref stays null, and tts.ts plays the voice as plain audio.
+ */
+export const GLBAvatar = forwardRef<GLBAvatarHandle, GLBAvatarProps>((props, ref) => {
+  const lowData = useLowDataMode();
+  if (!lowData) return <GLBAvatarInner ref={ref} {...props} />;
+  return (
+    <div
+      className={`relative flex items-center justify-center ${props.className ?? ''}`}
+      style={{ background: 'transparent', ...props.style }}
+    >
+      <div
+        className="rounded-full flex items-center justify-center"
+        style={{
+          width: '60%', aspectRatio: '1', maxWidth: 160,
+          background: 'linear-gradient(135deg, #FF6B35, #F59E0B)',
+        }}
+      >
+        <UserRound color="white" style={{ width: '50%', height: '50%' }} />
+      </div>
     </div>
   );
 });

@@ -97,7 +97,6 @@ export const LanguageSelect: React.FC<LanguageSelectProps> = ({ onSelect }) => {
         >
           <GLBAvatar
             ref={avatarRef}
-            glbUrl="/avatar.glb"
             mood="neutral"
             gesture={null}
             isSpeaking={false}

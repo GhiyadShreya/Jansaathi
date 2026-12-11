@@ -140,7 +140,6 @@ export const GenieIntro: React.FC<GenieIntroProps> = ({ onComplete }) => {
               }}
             />
             <GLBAvatar
-              glbUrl="/avatar.glb"
               mood="neutral"
               gesture={null}
               isSpeaking={false}

@@ -69,7 +69,6 @@ export const Avatar: React.FC<AvatarProps> = ({
       {/* GLB Avatar — Azure TTS + language-aware voice */}
       <GLBAvatar
         ref={avatarRef}
-        glbUrl="/avatar.glb"
         mood={glbMood}
         isSpeaking={isSpeaking}
         language={language}

@@ -1,8 +1,33 @@
 import React from 'react';
-import { Bell, Globe } from 'lucide-react';
+import { Bell, Globe, WifiLow } from 'lucide-react';
 import { motion } from 'motion/react';
 import { Language, UserProfile, LANGUAGES, AppStep } from '../../types';
 import { Logo } from '../Logo';
+import { setLowDataMode, useLowDataMode } from '../../utils/lowData';
+
+const LOW_DATA_LABEL: Record<Language, { on: string; off: string }> = {
+  en: { on: 'Low-data mode is on: avatar hidden, voice kept', off: 'Low-data mode: hide the avatar, keep the voice' },
+  hi: { on: 'कम डेटा मोड चालू है: अवतार छिपा है, आवाज़ चालू है', off: 'कम डेटा मोड: अवतार छिपाएँ, आवाज़ रखें' },
+  gu: { on: 'ઓછો ડેટા મોડ ચાલુ છે: અવતાર છુપાયેલ છે, અવાજ ચાલુ છે', off: 'ઓછો ડેટા મોડ: અવતાર છુપાવો, અવાજ રાખો' },
+  pa: { on: 'ਘੱਟ ਡਾਟਾ ਮੋਡ ਚਾਲੂ ਹੈ: ਅਵਤਾਰ ਲੁਕਿਆ ਹੈ, ਆਵਾਜ਼ ਚਾਲੂ ਹੈ', off: 'ਘੱਟ ਡਾਟਾ ਮੋਡ: ਅਵਤਾਰ ਲੁਕਾਓ, ਆਵਾਜ਼ ਰੱਖੋ' },
+};
+
+const LowDataToggle: React.FC<{ language: Language }> = ({ language }) => {
+  const lowData = useLowDataMode();
+  const label = LOW_DATA_LABEL[language][lowData ? 'on' : 'off'];
+  return (
+    <button
+      onClick={() => setLowDataMode(!lowData)}
+      title={label}
+      aria-label={label}
+      aria-pressed={lowData}
+      className="w-10 h-10 rounded-2xl flex items-center justify-center transition-all hover:scale-105"
+      style={{ background: lowData ? '#FF6B35' : '#F5F0EB' }}
+    >
+      <WifiLow size={18} style={{ color: lowData ? 'white' : '#D97706' }} />
+    </button>
+  );
+};
 
 interface NavbarProps {
   language: Language;
@@ -54,6 +79,8 @@ export const Navbar: React.FC<NavbarProps> = ({
           <Globe size={14} />
           {LANGUAGES[language].native}
         </button>
+
+        <LowDataToggle language={language} />
 
         {/* Notifications bell */}
         <div className="relative">
