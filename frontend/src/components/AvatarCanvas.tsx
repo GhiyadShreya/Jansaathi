@@ -62,7 +62,11 @@ function loadModel(url: string): Promise<THREE.Object3D> {
 /** Animations are optional: without them she stands still with lowered arms. */
 function loadClips(): Promise<THREE.AnimationClip[]> {
   clipsPromise ??= loader.loadAsync(AVATAR_ANIMATIONS_URL)
-    .then(gltf => gltf.animations)
+    .then(gltf => gltf.animations.map(clip => {
+      // Keep the hips still: their sway and turning made the clips look like dancing.
+      clip.tracks = clip.tracks.filter(t => !t.name.startsWith('Hips.'));
+      return clip;
+    }))
     .catch(err => {
       console.warn('[GLBAvatar] Animations unavailable, using a static pose:', err);
       clipsPromise = null;
@@ -200,6 +204,41 @@ function ribbon(path: THREE.Vector3[], width: number): THREE.BufferGeometry {
   return geo;
 }
 
+/**
+ * Makes `geo` (built in world space, bind pose) a skinned mesh that moves exactly like the
+ * nearest parts of `like` (the kurti), so it stays on the fabric as the body animates.
+ */
+function skinLike(geo: THREE.BufferGeometry, like: THREE.SkinnedMesh, mat: THREE.Material): THREE.SkinnedMesh {
+  like.updateWorldMatrix(true, false);
+  geo.applyMatrix4(like.matrixWorld.clone().invert());   // into the kurti's own space
+  geo.computeVertexNormals();
+  const src = like.geometry.attributes;
+  const srcPos = src.position, srcIdx = src.skinIndex, srcW = src.skinWeight;
+  const pos = geo.attributes.position;
+  const idx = new Uint16Array(pos.count * 4), wts = new Float32Array(pos.count * 4);
+  const v = new THREE.Vector3(), w = new THREE.Vector3();
+  for (let i = 0; i < pos.count; i++) {
+    v.fromBufferAttribute(pos, i);
+    let best = 0, bestD = Infinity;
+    for (let j = 0; j < srcPos.count; j++) {
+      const d = w.fromBufferAttribute(srcPos, j).distanceToSquared(v);
+      if (d < bestD) { bestD = d; best = j; }
+    }
+    for (let k = 0; k < 4; k++) {
+      idx[i * 4 + k] = srcIdx.getComponent(best, k);
+      wts[i * 4 + k] = srcW.getComponent(best, k);
+    }
+  }
+  geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(idx, 4));
+  geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(wts, 4));
+  const mesh = new THREE.SkinnedMesh(geo, mat);
+  mesh.position.copy(like.position); mesh.quaternion.copy(like.quaternion); mesh.scale.copy(like.scale);
+  mesh.frustumCulled = false;
+  like.parent!.add(mesh);
+  mesh.bind(like.skeleton, like.bindMatrix);
+  return mesh;
+}
+
 /** Adds `obj` (built in world space) as a child of `bone`, keeping its world placement. */
 function attach(bone: THREE.Object3D, obj: THREE.Object3D) {
   bone.updateWorldMatrix(true, false);
@@ -237,7 +276,7 @@ function addIndianStyling(model: THREE.Object3D) {
       const ys = [n.y - 0.07, n.y - 0.2, n.y - 0.36, hp.y - 0.02];
       const front = xs.map((x, i) => {
         const p = frontSurface(torso, x, ys[i], n.z);
-        return p ? p.add(new THREE.Vector3(0, 0, 0.018)) : new THREE.Vector3(x, ys[i], n.z + 0.12);
+        return p ? p.add(new THREE.Vector3(0, 0, 0.024)) : new THREE.Vector3(x, ys[i], n.z + 0.12);
       });
       const shoulderX = sx > 0 ? Math.max(l.x, r.x) : Math.min(l.x, r.x);
       return [
@@ -248,12 +287,16 @@ function addIndianStyling(model: THREE.Object3D) {
       ];
     };
     const mat = new THREE.MeshStandardMaterial({
-      map: dupattaTexture(), side: THREE.DoubleSide, transparent: true, opacity: 0.93, roughness: 0.8,
+      map: dupattaTexture(), side: THREE.DoubleSide, roughness: 0.8,
+      // Drawn slightly in front of the kurti where they touch, so it never flickers under it.
+      polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4,
     });
+    const top = get('Wolf3D_Outfit_Top') as THREE.SkinnedMesh | undefined;
     for (const sx of [1, -1]) {
-      const m = new THREE.Mesh(ribbon(strand(sx), 0.065), mat);
+      const geo = ribbon(strand(sx), 0.065);
+      const m = top?.isSkinnedMesh ? skinLike(geo, top, mat) : new THREE.Mesh(geo, mat);
       m.name = 'Saathi_Dupatta';
-      attach(spine, m);
+      if (!top?.isSkinnedMesh) attach(spine, m);
     }
   }
 }
@@ -264,52 +307,109 @@ function addIndianStyling(model: THREE.Object3D) {
 
 class Body {
   private mixer: THREE.AnimationMixer;
-  private actions = new Map<string, THREE.AnimationAction>();
-  private current: THREE.AnimationAction | null = null;
+  private idle: THREE.AnimationAction | null = null;
+  private talks: THREE.AnimationAction[] = [];
+  private weights: number[] = [];
+  private current = -1;
   private talking = false;
   private quietFor = 0;
 
   constructor(model: THREE.Object3D, clips: THREE.AnimationClip[]) {
     this.mixer = new THREE.AnimationMixer(model);
-    for (const clip of clips) this.actions.set(clip.name, this.mixer.clipAction(clip));
-    // Talking clips: a different one each time one finishes, so gestures don't repeat.
-    this.mixer.addEventListener('finished', () => { if (this.talking) this.play(this.randomTalk(), 0.4); });
-    this.play('Idle', 0);
+    const idleClip = clips.find(c => c.name === 'Idle');
+    if (idleClip) { this.idle = this.mixer.clipAction(idleClip); this.idle.play(); }
+    for (const name of TALKING_CLIPS) {
+      const clip = clips.find(c => c.name === name);
+      if (!clip) continue;
+      const a = this.mixer.clipAction(clip);
+      a.timeScale = 0.85;           // a bit slower: calmer gestures
+      a.setEffectiveWeight(0).play();
+      this.talks.push(a); this.weights.push(0);
+    }
   }
 
-  get hasClips() { return this.actions.size > 0; }
-
-  private randomTalk() {
-    const options = TALKING_CLIPS.filter(n => this.actions.has(n) && this.actions.get(n) !== this.current);
-    return options[Math.floor(Math.random() * options.length)] ?? 'Idle';
-  }
-
-  private play(name: string, fade: number) {
-    const next = this.actions.get(name);
-    if (!next || next === this.current) return;
-    const talkingClip = TALKING_CLIPS.includes(name);
-    next.reset();
-    next.setLoop(talkingClip ? THREE.LoopOnce : THREE.LoopRepeat, Infinity);
-    next.clampWhenFinished = talkingClip;
-    next.fadeIn(fade).play();
-    this.current?.fadeOut(fade);
-    this.current = next;
-  }
+  get hasClips() { return !!this.idle; }
 
   update(dt: number, speaking: boolean) {
     if (speaking) {
       this.quietFor = 0;
-      if (!this.talking) { this.talking = true; this.play(this.randomTalk(), 0.5); }
+      if (!this.talking && this.talks.length) {
+        // A different gesture set for each new sentence/answer.
+        this.talking = true;
+        let next = Math.floor(Math.random() * this.talks.length);
+        if (next === this.current && this.talks.length > 1) next = (next + 1) % this.talks.length;
+        this.current = next;
+        this.talks[next].time = Math.random() * this.talks[next].getClip().duration;
+      }
     } else if (this.talking) {
       // Speech arrives in chunks with short gaps: only go back to Idle after a real pause.
       this.quietFor += dt;
-      if (this.quietFor > 0.9) { this.talking = false; this.play('Idle', 0.6); }
+      if (this.quietFor > 0.9) this.talking = false;
     }
+    // Talking gestures are mixed in at 40% over the calm idle pose (weights always add up to 1).
+    const k = ease(0.03, dt);
+    let sum = 0;
+    this.weights = this.weights.map((w, i) => {
+      const target = this.talking && i === this.current ? TALK_WEIGHT : 0;
+      const nw = w + (target - w) * k;
+      this.talks[i].setEffectiveWeight(nw);
+      sum += nw;
+      return nw;
+    });
+    this.idle?.setEffectiveWeight(1 - sum);
     this.mixer.update(dt);
   }
 
   dispose() { this.mixer.stopAllAction(); }
 }
+
+/** How much of the Talking clips shows over Idle while speaking. */
+const TALK_WEIGHT = 0.4;
+
+// ---------------------------------------------------------------------------
+// Gaze: neck, head and eyes turned towards the camera (the user), on top of the animation
+// ---------------------------------------------------------------------------
+
+class Gaze {
+  private parts: { bone: THREE.Object3D; fwd: THREE.Vector3; rest: THREE.Quaternion; weight: number; max: number }[] = [];
+  private q = new THREE.Quaternion();
+  private wq = new THREE.Quaternion();
+  private pq = new THREE.Quaternion();
+  private p = new THREE.Vector3();
+  private f = new THREE.Vector3();
+  private want = new THREE.Vector3();
+
+  constructor(model: THREE.Object3D, private animated: boolean) {
+    model.updateWorldMatrix(true, true);
+    for (const [name, weight, maxDeg] of [['Neck', 0.35, 20], ['Head', 0.7, 30], ['LeftEye', 1, 25], ['RightEye', 1, 25]] as const) {
+      const bone = model.getObjectByName(name);
+      if (!bone) continue;
+      // The model faces +Z in its bind pose: remember that direction in the bone's own space.
+      const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(bone.getWorldQuaternion(new THREE.Quaternion()).invert());
+      this.parts.push({ bone, fwd, rest: bone.quaternion.clone(), weight, max: THREE.MathUtils.degToRad(maxDeg) });
+    }
+  }
+
+  update(target: THREE.Vector3) {
+    for (const part of this.parts) {
+      const { bone } = part;
+      // Eyes (and everything, without animations) aren't reset by the mixer: start from rest.
+      if (!this.animated || bone.name.endsWith('Eye')) bone.quaternion.copy(part.rest);
+      bone.updateWorldMatrix(true, false);
+      bone.getWorldQuaternion(this.wq);
+      bone.getWorldPosition(this.p);
+      this.f.copy(part.fwd).applyQuaternion(this.wq);
+      this.want.copy(target).sub(this.p).normalize();
+      this.q.setFromUnitVectors(this.f, this.want);
+      const angle = 2 * Math.acos(Math.min(1, Math.abs(this.q.w)));
+      const t = part.weight * (angle > part.max ? part.max / angle : 1);
+      this.q.slerp(IDENTITY, 1 - t);
+      bone.parent!.getWorldQuaternion(this.pq);
+      bone.quaternion.copy(this.pq.invert().multiply(this.q.multiply(this.wq)));
+    }
+  }
+}
+const IDENTITY = new THREE.Quaternion();
 
 // ---------------------------------------------------------------------------
 // Camera framing: fit the wanted part of the body to the canvas, follow the head
@@ -322,6 +422,7 @@ const FRAMES: Record<CameraView, { top: number; bottom: number; width: number; f
   full: { top: 0.28, bottom: -1.62, width: 1.05, fov: 30 },
 };
 const MARGIN = 1.08;
+const _eyePos = new THREE.Vector3();
 
 // ---------------------------------------------------------------------------
 // Scene contents (inside <Canvas>)
@@ -331,14 +432,17 @@ interface SceneProps {
   model: THREE.Object3D;
   morphs: Morphs;
   body: Body;
+  gaze: Gaze;
   cameraView: CameraView;
   speechRef: React.MutableRefObject<Speech | null>;
   moodRef: React.MutableRefObject<string>;
 }
 
-function AvatarScene({ model, morphs, body, cameraView, speechRef, moodRef }: SceneProps) {
+function AvatarScene({ model, morphs, body, gaze, cameraView, speechRef, moodRef }: SceneProps) {
   const { camera, size } = useThree();
   const head = useRef(model.getObjectByName('Head'));
+  const eye = useRef(model.getObjectByName('LeftEye'));
+  const eyeLevel = useRef(0);
   const headPos = useRef(new THREE.Vector3());
   const look = useRef<THREE.Vector3 | null>(null);
   const blink = useRef({ next: 1 + Math.random() * 4, until: 0 });
@@ -381,8 +485,9 @@ function AvatarScene({ model, morphs, body, cameraView, speechRef, moodRef }: Sc
     lerpMorph(morphs, 'eyeBlinkLeft', t < b.until ? 1 : 0, kBlink);
     lerpMorph(morphs, 'eyeBlinkRight', t < b.until ? 1 : 0, kBlink);
 
-    // --- Body ---
+    // --- Body, then look at the user ---
     body.update(dt, speaking);
+    gaze.update(camera.position);
 
     // --- Camera: fit the frame, gently following the head as the body moves ---
     if (head.current) {
@@ -398,10 +503,12 @@ function AvatarScene({ model, morphs, body, cameraView, speechRef, moodRef }: Sc
         headPos.current.y + (f.top + f.bottom) / 2,
         cameraView === 'full' ? 0 : headPos.current.z,
       );
-      if (!look.current) look.current = goal.clone();
-      else look.current.lerp(goal, ease(0.04, dt));
+      // Camera at her eye level (like a person facing her), tilted down just enough to frame.
+      const eyeY = eye.current ? eye.current.getWorldPosition(_eyePos).y : headPos.current.y + 0.07;
+      if (!look.current) { look.current = goal.clone(); eyeLevel.current = eyeY; }
+      else { look.current.lerp(goal, ease(0.04, dt)); eyeLevel.current += (eyeY - eyeLevel.current) * ease(0.04, dt); }
       cam.fov = f.fov;
-      cam.position.set(look.current.x, look.current.y, look.current.z + distance);
+      cam.position.set(look.current.x, eyeLevel.current, look.current.z + distance);
       cam.lookAt(look.current);
       cam.updateProjectionMatrix();
     }
@@ -431,7 +538,7 @@ const AvatarCanvas = forwardRef<GLBAvatarHandle, GLBAvatarProps>(({
   style      = {},
   onReady,
 }, ref) => {
-  const [loaded, setLoaded] = useState<{ model: THREE.Object3D; morphs: Morphs; body: Body } | null>(null);
+  const [loaded, setLoaded] = useState<{ model: THREE.Object3D; morphs: Morphs; body: Body; gaze: Gaze } | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const speechRef = useRef<Speech | null>(null);
   const moodRef = useRef<string>(mood);
@@ -450,7 +557,8 @@ const AvatarCanvas = forwardRef<GLBAvatarHandle, GLBAvatarProps>(({
       try { addIndianStyling(model); } catch (err) { console.warn('[GLBAvatar] Styling skipped:', err); }
       body = new Body(model, clips);
       if (!body.hasClips) lowerArms(model);
-      setLoaded({ model, morphs, body });
+      const gaze = new Gaze(model, body.hasClips);
+      setLoaded({ model, morphs, body, gaze });
       if (import.meta.env.DEV) {
         // Dev-only hook for automated lip-sync checks (stripped from production builds).
         ((window as any).__avatars ??= []).push({ morphs, speechRef });
@@ -513,6 +621,7 @@ const AvatarCanvas = forwardRef<GLBAvatarHandle, GLBAvatarProps>(({
             model={loaded.model}
             morphs={loaded.morphs}
             body={loaded.body}
+            gaze={loaded.gaze}
             cameraView={cameraView}
             speechRef={speechRef}
             moodRef={moodRef}
