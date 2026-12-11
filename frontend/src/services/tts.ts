@@ -186,6 +186,40 @@ function splitIntoSentences(text: string): string[] {
     .filter(sentence => sentence.length > 1);
 }
 
+/**
+ * Splits speech into pieces of at most ~maxChars at sentence ends (then commas), so the
+ * first piece's audio arrives quickly and later pieces are made while earlier ones play.
+ */
+export function chunkForSpeech(text: string, maxChars = 220): string[] {
+  const sentences = text.split(/(?<=[.!?।])\s+/).map(s => s.trim()).filter(Boolean);
+  const pieces: string[] = [];
+  for (const sentence of sentences) {
+    if (sentence.length <= maxChars) {
+      pieces.push(sentence);
+      continue;
+    }
+    let current = '';
+    for (const part of sentence.split(/(?<=[,;:])\s+/)) {
+      if (current && current.length + part.length + 1 > maxChars) {
+        pieces.push(current);
+        current = part;
+      } else {
+        current = current ? `${current} ${part}` : part;
+      }
+    }
+    if (current) pieces.push(current);
+  }
+  const chunks: string[] = [];
+  for (const piece of pieces) {
+    const last = chunks[chunks.length - 1];
+    // The first chunk stays short so speech starts as soon as possible.
+    const limit = chunks.length === 1 ? maxChars / 2 : maxChars;
+    if (last !== undefined && last.length + piece.length + 1 <= limit) chunks[chunks.length - 1] = `${last} ${piece}`;
+    else chunks.push(piece);
+  }
+  return chunks;
+}
+
 function getVoice(lang: Language): SpeechSynthesisVoice | null {
   const voices = window.speechSynthesis.getVoices();
   const langCode = TTS_LANG_MAP[lang];
@@ -415,9 +449,9 @@ export function speakSegments(segments: SpeechSegment[], lang: Language, onEnd?:
   lastOptions = options;
   lastSegments = segments;
 
-  const parts = segments
-    .map(s => ({ text: stripMarkdown(s.text), mood: s.mood }))
-    .filter(s => s.text);
+  const parts = segments.flatMap(s =>
+    chunkForSpeech(stripMarkdown(s.text)).map(text => ({ text, mood: s.mood })),
+  );
   if (parts.length === 0) {
     onEnd?.();
     return;

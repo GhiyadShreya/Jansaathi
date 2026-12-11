@@ -182,7 +182,8 @@ _SEGMENTS_RULE = (
     "\n\nOUTPUT: return ONLY a JSON object, no other text, shaped like "
     '{"segments": [{"text": "...", "mood": "neutral"}]}. '
     "Split the reply into 1 to 3 segments in reading order; each text is part of the reply and "
-    "follows all the rules above (markdown allowed). The avatar speaks each segment with its "
+    "follows all the rules above (markdown allowed). Make the first segment one short sentence "
+    "(a greeting or the gist): it is spoken while the rest is prepared. The avatar speaks each segment with its "
     "mood, one of: neutral, happy, sad. Use happy for greetings and good news (for example the "
     "user is likely eligible), sad for sympathy (hardship, or not eligible), otherwise neutral."
 )
