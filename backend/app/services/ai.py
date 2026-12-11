@@ -23,7 +23,11 @@ OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "llama3.2")
 
 
 async def _call_groq(
-    system_prompt: str, user_message: str, max_tokens: int = 1024, temperature: float = 0.3
+    system_prompt: str,
+    user_message: str,
+    max_tokens: int = 1024,
+    temperature: float = 0.3,
+    json_mode: bool = False,
 ) -> str:
     payload = {
         "model": GROQ_MODEL,
@@ -39,6 +43,8 @@ async def _call_groq(
     }
     if GROQ_MODEL.startswith("openai/gpt-oss"):
         payload["reasoning_effort"] = "low"
+    if json_mode:
+        payload["response_format"] = {"type": "json_object"}
     async with httpx.AsyncClient(timeout=120) as client:
         url = f"{GROQ_BASE_URL}/chat/completions"
         headers = {
@@ -55,6 +61,12 @@ async def _call_groq(
             if wait <= 15:
                 await asyncio.sleep(wait)
                 resp = await client.post(url, json=payload, headers=headers)
+        if resp.status_code == 400 and json_mode:
+            # JSON mode rejected (unsupported model, or output failed JSON validation):
+            # ask again without it; the caller parses leniently.
+            print(f"[AI] Groq JSON mode failed ({resp.text[:200]}); retrying without it.")
+            payload.pop("response_format", None)
+            resp = await client.post(url, json=payload, headers=headers)
         resp.raise_for_status()
         data = resp.json()
 
@@ -68,8 +80,8 @@ class AIKeyNotSet(RuntimeError):
     """No Groq key is configured and no Ollama server answered."""
 
 
-async def _call_ollama(system_prompt: str, user_message: str) -> str:
-    payload = {
+async def _call_ollama(system_prompt: str, user_message: str, json_mode: bool = False) -> str:
+    payload: dict[str, Any] = {
         "model": OLLAMA_MODEL,
         "stream": False,
         "messages": [
@@ -77,6 +89,8 @@ async def _call_ollama(system_prompt: str, user_message: str) -> str:
             {"role": "user", "content": user_message},
         ],
     }
+    if json_mode:
+        payload["format"] = "json"
     async with httpx.AsyncClient(timeout=120) as client:
         resp = await client.post(f"{OLLAMA_BASE_URL}/api/chat", json=payload)
         resp.raise_for_status()
@@ -85,16 +99,20 @@ async def _call_ollama(system_prompt: str, user_message: str) -> str:
 
 
 async def _call_ai(
-    system_prompt: str, user_message: str, max_tokens: int = 1024, temperature: float = 0.3
+    system_prompt: str,
+    user_message: str,
+    max_tokens: int = 1024,
+    temperature: float = 0.3,
+    json_mode: bool = False,
 ) -> str:
     if GROQ_API_KEY:
         try:
-            return await _call_groq(system_prompt, user_message, max_tokens, temperature)
+            return await _call_groq(system_prompt, user_message, max_tokens, temperature, json_mode)
         except Exception as groq_error:
             print(f"Groq failed: {groq_error}. Falling back to Ollama...")
 
     try:
-        return await _call_ollama(system_prompt, user_message)
+        return await _call_ollama(system_prompt, user_message, json_mode)
     except Exception as e:
         print(f"Ollama failed: {e}")
         if not GROQ_API_KEY:
@@ -120,14 +138,14 @@ _SPELLING_RULE = (
 )
 
 
-async def get_chat_response(message: str, profile: dict, language: str) -> str:
+def _chat_system_prompt(profile: dict, language: str) -> str:
     lang_instructions = {
         "en": "Respond in English.",
         "hi": "हिंदी में उत्तर दें।",
         "pa": "ਪੰਜਾਬੀ ਵਿੱਚ ਜਵਾਬ ਦਿਓ।",
         "gu": "ગુજરાતીમાં જવાબ આપો.",
     }
-    system_prompt = (
+    return (
         "You are Saathi, a helpful Indian government schemes assistant.\n"
         f"{lang_instructions.get(language, 'Respond in English.')}\n"
         f"User profile: Name={profile.get('name') or 'Unknown'}, "
@@ -156,15 +174,90 @@ async def get_chat_response(message: str, profile: dict, language: str) -> str:
         "- Bold only scheme names.\n"
         f"{_SPELLING_RULE}"
     )
-    reply = await _call_ai(system_prompt, message)
-    if has_wrong_script(reply, language):
+
+
+AVATAR_MOODS = ("neutral", "happy", "sad")
+
+_SEGMENTS_RULE = (
+    "\n\nOUTPUT: return ONLY a JSON object, no other text, shaped like "
+    '{"segments": [{"text": "...", "mood": "neutral"}]}. '
+    "Split the reply into 1 to 3 segments in reading order; each text is part of the reply and "
+    "follows all the rules above (markdown allowed). The avatar speaks each segment with its "
+    "mood, one of: neutral, happy, sad. Use happy for greetings and good news (for example the "
+    "user is likely eligible), sad for sympathy (hardship, or not eligible), otherwise neutral."
+)
+
+
+def _parse_segments(raw: str) -> list[dict[str, str]] | None:
+    """Lenient parse of {"segments": [...]}; None if no usable segment is found."""
+    text = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw.strip())
+    candidates = [text]
+    start, end = text.find("{"), text.rfind("}")
+    if 0 <= start < end:
+        candidates.append(text[start:end + 1])
+    for candidate in candidates:
+        try:
+            data = json.loads(candidate)
+        except (json.JSONDecodeError, ValueError):
+            continue
+        items = data.get("segments") if isinstance(data, dict) else data
+        if not isinstance(items, list):
+            continue
+        segments = []
+        for item in items:
+            if isinstance(item, str):
+                seg_text, mood = item, "neutral"
+            elif isinstance(item, dict):
+                seg_text, mood = item.get("text"), item.get("mood")
+            else:
+                continue
+            if isinstance(seg_text, str) and seg_text.strip():
+                segments.append({"text": seg_text.strip(), "mood": mood if mood in AVATAR_MOODS else "neutral"})
+        if segments:
+            if len(segments) > 3:  # keep at most 3: fold the rest into the third
+                rest = "\n\n".join(s["text"] for s in segments[2:])
+                segments = segments[:2] + [{"text": rest, "mood": segments[2]["mood"]}]
+            return segments
+    return None
+
+
+async def _ask_segments(base_prompt: str, message: str, temperature: float = 0.3) -> list[dict[str, str]]:
+    raw = await _call_ai(base_prompt + _SEGMENTS_RULE, message, temperature=temperature, json_mode=True)
+    segments = _parse_segments(raw)
+    if segments:
+        return segments
+    print("[AI] Reply was not valid segment JSON.")
+    if raw.lstrip().startswith(("{", "[", "```")):
+        # Broken JSON must never reach the user: ask once more for a plain reply.
+        raw = await _call_ai(base_prompt, message, temperature=temperature)
+    return [{"text": raw.strip(), "mood": "neutral"}]
+
+
+async def get_chat_segments(message: str, profile: dict, language: str) -> list[dict[str, str]]:
+    """The reply as 1-3 segments {text, mood}, each checked by the reply guard."""
+    base_prompt = _chat_system_prompt(profile, language)
+    segments = await _ask_segments(base_prompt, message)
+    if has_wrong_script("\n\n".join(s["text"] for s in segments), language):
         print("[AI] Reply mixed in letters from another script; regenerating once.")
-        reply = strip_wrong_script(await _call_ai(system_prompt, message, temperature=0.1), language)
-    checker = FigureChecker([message, *profile.values()], context=reply)
-    cleaned, dropped = checker.clean(reply)
-    if dropped:
-        print(f"[AI] Removed sentences with unverified figures: {dropped}")
-    return cleaned or reply
+        segments = await _ask_segments(base_prompt, message, temperature=0.1)
+        segments = [{**s, "text": strip_wrong_script(s["text"], language)} for s in segments]
+
+    checker = FigureChecker([message, *profile.values()], context="\n\n".join(s["text"] for s in segments))
+    guarded = []
+    for segment in segments:
+        cleaned, dropped = checker.clean(segment["text"])
+        if dropped:
+            print(f"[AI] Removed sentences with unverified figures: {dropped}")
+        if cleaned:
+            guarded.append({**segment, "text": cleaned})
+    # Same as before segments: if the guard removed everything, keep the reply as it was.
+    return guarded or [s for s in segments if s["text"]]
+
+
+async def get_chat_response(message: str, profile: dict, language: str) -> str:
+    """Plain-text reply (all segments joined)."""
+    segments = await get_chat_segments(message, profile, language)
+    return "\n\n".join(s["text"] for s in segments)
 
 
 async def get_matched_schemes(profile: dict, language: str) -> list[dict]:
