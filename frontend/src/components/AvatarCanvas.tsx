@@ -23,7 +23,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
-import { buildVisemesFromAudio, VisemeTrack } from '../utils/visemes';
+import { buildVisemesFromAudio, calmTrack, VisemeTrack } from '../utils/visemes';
 import { getAudioContext, resumeAudio } from '../utils/audioContext';
 import type { SpeechMood } from '../services/tts';
 import { AVATAR_GLB_URL, type CameraView, type GLBAvatarHandle, type GLBAvatarProps } from './GLBAvatar';
@@ -59,12 +59,29 @@ function loadModel(url: string): Promise<THREE.Object3D> {
   return p.then(scene => cloneSkinned(scene));
 }
 
+const HIPS_MOTION = 0.4;
+
+/** Scales a rotation track's movement around its first pose by `amount` (0 = still, 1 = as is). */
+function dampQuaternionTrack(track: THREE.KeyframeTrack, amount: number) {
+  const v = track.values;
+  const base = new THREE.Quaternion(v[0], v[1], v[2], v[3]);
+  const q = new THREE.Quaternion();
+  for (let i = 0; i < v.length; i += 4) {
+    q.set(v[i], v[i + 1], v[i + 2], v[i + 3]);
+    q.copy(base.clone().slerp(q, amount));
+    v[i] = q.x; v[i + 1] = q.y; v[i + 2] = q.z; v[i + 3] = q.w;
+  }
+}
+
 /** Animations are optional: without them she stands still with lowered arms. */
 function loadClips(): Promise<THREE.AnimationClip[]> {
   clipsPromise ??= loader.loadAsync(AVATAR_ANIMATIONS_URL)
     .then(gltf => gltf.animations.map(clip => {
-      // Keep the hips still: their sway and turning made the clips look like dancing.
-      clip.tracks = clip.tracks.filter(t => !t.name.startsWith('Hips.'));
+      // Hips: no travelling (position), and only 40% of the sway/turn, so she shifts her
+      // weight like a person standing and talking instead of dancing.
+      clip.tracks = clip.tracks.filter(t => t.name !== 'Hips.position');
+      const hips = clip.tracks.find(t => t.name === 'Hips.quaternion');
+      if (hips) dampQuaternionTrack(hips, HIPS_MOTION);
       return clip;
     }))
     .catch(err => {
@@ -80,6 +97,14 @@ function loadClips(): Promise<THREE.AnimationClip[]> {
 // ---------------------------------------------------------------------------
 
 const VISEMES = ['sil', 'PP', 'FF', 'TH', 'DD', 'kk', 'CH', 'SS', 'nn', 'RR', 'aa', 'E', 'I', 'O', 'U'];
+/**
+ * How far each mouth shape goes. This model's visemes at full strength open the jaw wide
+ * and show all the teeth, which looks exaggerated in normal speech, so they stay partial.
+ */
+const VISEME_WEIGHT: Record<string, number> = {
+  PP: 0.6, FF: 0.5, TH: 0.35, DD: 0.35, kk: 0.3, CH: 0.4, SS: 0.3, nn: 0.3, RR: 0.35,
+  aa: 0.5, E: 0.42, I: 0.38, O: 0.48, U: 0.45, sil: 0,
+};
 
 /** Morph-target weights per mood (smile/sad from the reference's tuned presets). Others relax to 0. */
 const EXPRESSIONS: Record<string, Record<string, number>> = {
@@ -346,7 +371,7 @@ class Body {
       this.quietFor += dt;
       if (this.quietFor > 0.9) this.talking = false;
     }
-    // Talking gestures are mixed in at 40% over the calm idle pose (weights always add up to 1).
+    // Talking gestures are mixed over the calm idle pose (weights always add up to 1).
     const k = ease(0.03, dt);
     let sum = 0;
     this.weights = this.weights.map((w, i) => {
@@ -363,8 +388,8 @@ class Body {
   dispose() { this.mixer.stopAllAction(); }
 }
 
-/** How much of the Talking clips shows over Idle while speaking. */
-const TALK_WEIGHT = 0.4;
+/** How much of the Talking clips shows over Idle while speaking (the rest is the calm idle pose). */
+const TALK_WEIGHT = 0.75;
 
 // ---------------------------------------------------------------------------
 // Gaze: neck, head and eyes turned towards the camera (the user), on top of the animation
@@ -468,9 +493,11 @@ function AvatarScene({ model, morphs, body, gaze, cameraView, speechRef, moodRef
         if (speech.cue < visemes.length && vtimes[speech.cue] <= ms) active = visemes[speech.cue];
       }
     }
-    const kOn = ease(0.2, dt);
-    const kOff = ease(0.1, dt);
-    for (const v of VISEMES) lerpMorph(morphs, `viseme_${v}`, v === active ? 1 : 0, v === active ? kOn : kOff);
+    const kOn = ease(0.16, dt);
+    const kOff = ease(0.12, dt);
+    for (const v of VISEMES) {
+      lerpMorph(morphs, `viseme_${v}`, v === active ? (VISEME_WEIGHT[v] ?? 0.4) : 0, v === active ? kOn : kOff);
+    }
 
     // --- Expression for the current mood ---
     const mood = (speaking && speech?.mood) || moodRef.current;
@@ -594,13 +621,13 @@ const AvatarCanvas = forwardRef<GLBAvatarHandle, GLBAvatarProps>(({
       source.start(startAt);
       const speech: Speech = {
         source, startAt, duration: audioBuffer.duration, cue: 0, mood: opts?.mood,
-        track: opts?.track ?? buildVisemesFromAudio(audioBuffer),
+        track: calmTrack(opts?.track ?? buildVisemesFromAudio(audioBuffer)),
       };
       source.onended = () => { if (speechRef.current === speech) speechRef.current = null; };
       speechRef.current = speech;
       // Rhubarb's mouth shapes arrived after the audio started: switch to them mid-clip.
       opts?.trackLater?.then(track => {
-        if (track && speechRef.current === speech) { speech.track = track; speech.cue = 0; }
+        if (track && speechRef.current === speech) { speech.track = calmTrack(track); speech.cue = 0; }
       });
       return true;
     },

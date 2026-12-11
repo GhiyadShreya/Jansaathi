@@ -71,8 +71,16 @@ ELEVENLABS_VOICE_SETTINGS = {
     "similarity_boost": float(os.getenv("ELEVENLABS_SIMILARITY", "0.8")),
     "style": float(os.getenv("ELEVENLABS_STYLE", "0.15")),
     "use_speaker_boost": True,
-    "speed": float(os.getenv("ELEVENLABS_SPEED", "1.0")),
+    # Slightly slower than default: easier to follow, especially for first-time users.
+    "speed": float(os.getenv("ELEVENLABS_SPEED", "0.92")),
 }
+# The fixed prompts (language choice, welcome) are spoken slower still.
+ELEVENLABS_PRESET_SPEED = float(os.getenv("ELEVENLABS_PRESET_SPEED", "0.85"))
+PRESET_CATEGORIES = ("choose_language", "welcome")
+
+
+def _speed_for(category: str) -> float:
+    return ELEVENLABS_PRESET_SPEED if category in PRESET_CATEGORIES else ELEVENLABS_VOICE_SETTINGS["speed"]
 
 TTS_PROVIDER = (os.getenv("TTS_PROVIDER", "").strip().lower()
                 or ("speakatoo" if SPEAKATOO_API_KEY and not ELEVENLABS_API_KEY else "elevenlabs"))
@@ -101,7 +109,9 @@ LANGUAGE_VOICE_IDS = {
 
 PRESET_TEXTS: dict[str, dict[str, str]] = {
     "choose_language": {
-        "en": "Please select your language. Hindi, English, Punjabi, or Gujarati.",
+        # <break> tags give real pauses (supported by eleven_multilingual_v2).
+        "en": 'Namaste! <break time="0.4s" /> Please choose your language. <break time="0.6s" /> '
+              'Hindi, <break time="0.4s" /> English, <break time="0.4s" /> Punjabi, <break time="0.4s" /> or Gujarati.',
     },
     "welcome": {
         "en": "Hello! How can I help you today?",
@@ -161,7 +171,8 @@ def _build_cache_key(category: str, lang: str, text: str, cache_key: str | None 
     if TTS_PROVIDER == "elevenlabs":
         # A new voice, model or format must not reuse clips made with the old one.
         voice = ELEVENLABS_VOICE_IDS.get(lang, "")
-        source = f"elevenlabs|{voice}|{ELEVENLABS_MODEL_IDS.get(lang, '')}|{ELEVENLABS_OUTPUT_FORMAT}|{source}"
+        source = (f"elevenlabs|{voice}|{ELEVENLABS_MODEL_IDS.get(lang, '')}|{ELEVENLABS_OUTPUT_FORMAT}"
+                  f"|speed={_speed_for(category)}|{source}")
     digest = hashlib.sha256(f"{category}|{lang}|{source}".encode("utf-8")).hexdigest()[:20]
     return digest
 
@@ -337,7 +348,8 @@ def _context_key(lang: str, previous_text: str | None, next_text: str | None) ->
     return hashlib.sha256(f"{previous_text or ''}|{next_text or ''}".encode("utf-8")).hexdigest()[:12]
 
 
-async def _request_elevenlabs_audio(text: str, lang: str, previous_text: str | None = None, next_text: str | None = None) -> bytes:
+async def _request_elevenlabs_audio(text: str, lang: str, previous_text: str | None = None, next_text: str | None = None,
+                                   speed: float | None = None) -> bytes:
     _validate_lang(lang)
     if not ELEVENLABS_API_KEY:
         raise HTTPException(status_code=503, detail="ElevenLabs is not configured. Missing: ELEVENLABS_API_KEY")
@@ -350,7 +362,7 @@ async def _request_elevenlabs_audio(text: str, lang: str, previous_text: str | N
     if not model_id.startswith("eleven_multilingual_v2"):  # that model rejects language_code
         payload["language_code"] = lang
     if _supports_context(model_id):
-        payload["voice_settings"] = ELEVENLABS_VOICE_SETTINGS
+        payload["voice_settings"] = {**ELEVENLABS_VOICE_SETTINGS, "speed": speed or ELEVENLABS_VOICE_SETTINGS["speed"]}
         if previous_text:
             payload["previous_text"] = previous_text
         if next_text:
@@ -373,9 +385,10 @@ async def _request_elevenlabs_audio(text: str, lang: str, previous_text: str | N
     raise RuntimeError(f"ElevenLabs error {response.status_code}: {str(detail)[:300]}")
 
 
-async def _request_audio(text: str, lang: str, previous_text: str | None = None, next_text: str | None = None) -> bytes:
+async def _request_audio(text: str, lang: str, previous_text: str | None = None, next_text: str | None = None,
+                         speed: float | None = None) -> bytes:
     if TTS_PROVIDER == "elevenlabs":
-        return await _request_elevenlabs_audio(text, lang, previous_text, next_text)
+        return await _request_elevenlabs_audio(text, lang, previous_text, next_text, speed)
     return await _request_speakatoo_audio(text, lang)
 
 
@@ -472,7 +485,7 @@ async def _cache_audio(
         if path.exists():
             return path
 
-        audio_bytes = await _request_audio(text, lang, previous_text, next_text)
+        audio_bytes = await _request_audio(text, lang, previous_text, next_text, _speed_for(category))
         path.write_bytes(audio_bytes)
 
         index = _read_cache_index()

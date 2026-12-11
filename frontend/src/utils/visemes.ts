@@ -119,3 +119,27 @@ export function buildVisemesFromAudio(buffer: AudioBuffer): VisemeTrack {
   for (let c = 0; c < buffer.numberOfChannels; c++) channels.push(buffer.getChannelData(c));
   return buildVisemesFromSamples(mixToMono(channels), buffer.sampleRate);
 }
+
+/** Cues shorter than this are merged into the previous one: no fluttering on tiny sounds. */
+const MIN_CUE_MS = 90;
+
+/** Merges very short and repeated cues so the mouth moves at a natural pace. */
+export function calmTrack(track: VisemeTrack): VisemeTrack {
+  const out: VisemeTrack = { visemes: [], vtimes: [], vdurations: [] };
+  for (let i = 0; i < track.visemes.length; i++) {
+    const v = track.visemes[i], t = track.vtimes[i], d = track.vdurations[i];
+    const last = out.visemes.length - 1;
+    const touching = last >= 0 && t - (out.vtimes[last] + out.vdurations[last]) < 40;
+    if (last >= 0 && touching && (out.visemes[last] === v || d < MIN_CUE_MS)) {
+      out.vdurations[last] = t + d - out.vtimes[last];   // extend the previous cue
+      continue;
+    }
+    if (last >= 0 && touching && out.vdurations[last] < MIN_CUE_MS) {
+      out.visemes[last] = v;                              // previous was a blip: this shape wins
+      out.vdurations[last] = t + d - out.vtimes[last];
+      continue;
+    }
+    out.visemes.push(v); out.vtimes.push(t); out.vdurations.push(d);
+  }
+  return out;
+}

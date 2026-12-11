@@ -22,7 +22,7 @@ interface SpeakOptions {
 
 const PRESET_LIPSYNC_TEXT: Record<PresetKey, Record<Language, string>> = {
   choose_language: {
-    en: 'Please select your language. Hindi, English, Punjabi, or Gujarati.',
+    en: 'Namaste! Please choose your language. Hindi, English, Punjabi, or Gujarati.',
     hi: 'Please select your language. Hindi, English, Punjabi, or Gujarati.',
     pa: 'Please select your language. Hindi, English, Punjabi, or Gujarati.',
     gu: 'Please select your language. Hindi, English, Punjabi, or Gujarati.',
