@@ -11,6 +11,7 @@
  */
 
 import React, { useEffect, useRef, useState, useImperativeHandle, forwardRef } from 'react';
+import { buildVisemesFromAudio } from '../utils/visemes';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -20,8 +21,8 @@ type AvatarMood = 'neutral' | 'happy' | 'thinking' | 'listening';
 type AvatarLanguage = 'en' | 'hi' | 'gu' | 'pa';
 
 export interface GLBAvatarHandle {
-  /** Feed an AudioBuffer + spoken text → avatar lip-syncs to it */
-  speakAudio: (audioBuffer: AudioBuffer, text: string, lang?: AvatarLanguage) => void;
+  /** Feed an AudioBuffer + spoken text → avatar plays it and lip-syncs. Returns false if the avatar can't play it now. */
+  speakAudio: (audioBuffer: AudioBuffer, text: string, lang?: AvatarLanguage) => boolean;
   /** Stop all speech immediately */
   stopSpeech: () => void;
   /** Resume TalkingHead's internal audio context after a user gesture */
@@ -78,62 +79,6 @@ function buildSpeechCue(text: string, durationMs: number) {
   };
 }
 
-function buildAmplitudeAnimation(audioBuffer: AudioBuffer) {
-  const sampleRate = audioBuffer.sampleRate;
-  const channelCount = audioBuffer.numberOfChannels;
-  const frameMs = 1000 / 12;
-  const frameSize = Math.max(1, Math.floor((sampleRate * frameMs) / 1000));
-  const frameCount = Math.max(1, Math.ceil(audioBuffer.length / frameSize));
-
-  const jawOpen: number[] = [];
-  const mouthClose: number[] = [];
-  const mouthFunnel: number[] = [];
-  const mouthPucker: number[] = [];
-  const dt = new Array(frameCount).fill(frameMs);
-
-  let previous = 0;
-
-  for (let frameIndex = 0; frameIndex < frameCount; frameIndex += 1) {
-    const start = frameIndex * frameSize;
-    const end = Math.min(audioBuffer.length, start + frameSize);
-    let sum = 0;
-    let count = 0;
-
-    for (let channel = 0; channel < channelCount; channel += 1) {
-      const data = audioBuffer.getChannelData(channel);
-      for (let i = start; i < end; i += 1) {
-        const sample = data[i] || 0;
-        sum += sample * sample;
-        count += 1;
-      }
-    }
-
-    const rms = count > 0 ? Math.sqrt(sum / count) : 0;
-    const boosted = Math.min(1, Math.pow(rms * 2.2, 0.95));
-    const attack = 0.3;
-    const release = 0.94;
-    const blend = boosted > previous ? attack : release;
-    const smoothed = previous * blend + boosted * (1 - blend);
-    previous = smoothed;
-
-    const gated = smoothed < 0.12 ? 0 : smoothed;
-    jawOpen.push(Math.min(0.32, gated * 0.46));
-    mouthClose.push(Math.max(0.52, 0.94 - gated * 0.22));
-    mouthFunnel.push(Math.min(0.1, gated * 0.06));
-    mouthPucker.push(Math.min(0.06, gated * 0.04));
-  }
-
-  return {
-    dt,
-    vs: {
-      jawOpen,
-      mouthClose,
-      mouthFunnel,
-      mouthPucker,
-    },
-  };
-}
-
 // ---------------------------------------------------------------------------
 // Component
 // ---------------------------------------------------------------------------
@@ -177,7 +122,7 @@ export const GLBAvatar = forwardRef<GLBAvatarHandle, GLBAvatarProps>(({
 
     const durationMs = audioBuffer.duration * 1000;
     const cue = buildSpeechCue(text, durationMs);
-    const anim = buildAmplitudeAnimation(audioBuffer);
+    const track = buildVisemesFromAudio(audioBuffer);
     const lipsyncLang = normalizeLipSyncLanguage(lang ?? languageRef.current);
 
     try {
@@ -187,8 +132,10 @@ export const GLBAvatar = forwardRef<GLBAvatarHandle, GLBAvatarProps>(({
         words: cue.words,
         wtimes: cue.wtimes,
         wdurations: cue.wdurations,
-        anim,
-      }, { isRaw: true, lipsyncLang });
+        visemes: track.visemes,
+        vtimes: track.vtimes,
+        vdurations: track.vdurations,
+      }, { lipsyncLang });
       return true;
     } catch (err) {
       console.warn('[GLBAvatar] speakAudio failed:', err);
@@ -202,12 +149,10 @@ export const GLBAvatar = forwardRef<GLBAvatarHandle, GLBAvatarProps>(({
 
   useImperativeHandle(ref, () => ({
     speakAudio(audioBuffer: AudioBuffer, text: string, lang?: AvatarLanguage) {
-      if (!headRef.current || isLoading) {
-        pendingSpeechRef.current = { audioBuffer, text };
-        return;
-      }
+      // Not ready (still loading or failed): let tts.ts play the audio normally instead.
+      if (!headRef.current || isLoading || loadError) return false;
       pendingSpeechRef.current = null;
-      playSpeech(audioBuffer, text, lang);
+      return playSpeech(audioBuffer, text, lang);
     },
 
     stopSpeech() {

@@ -28,9 +28,10 @@ export const LanguageSelect: React.FC<LanguageSelectProps> = ({ onSelect }) => {
   const avatarRef = useRef<GLBAvatarHandle>(null);
 
   useEffect(() => {
-    const unregister = registerAudioBufferCallback((buf, text, lang) => {
-      avatarRef.current?.speakAudio(buf, text, lang);
-    });
+    const unregister = registerAudioBufferCallback(
+      (buf, text, lang) => avatarRef.current?.speakAudio(buf, text, lang) ?? false,
+      () => avatarRef.current?.stopSpeech(),
+    );
     return unregister;
   }, []);
 

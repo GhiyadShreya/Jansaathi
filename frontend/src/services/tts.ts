@@ -49,9 +49,52 @@ export function registerSpeakingCallback(cb: (val: boolean) => void) {
   isSpeakingCallback = cb;
 }
 
-export function registerAudioBufferCallback(cb: (buf: AudioBuffer, text: string, lang: Language) => void) {
-  void cb;
-  return () => {};
+type AvatarSpeaker = {
+  speak: (buf: AudioBuffer, text: string, lang: Language) => boolean | void;
+  stop?: () => void;
+};
+
+// Most recently mounted avatar wins; unmounting restores the previous one.
+const avatarSpeakers: AvatarSpeaker[] = [];
+let decodeCtx: AudioContext | null = null;
+
+export function registerAudioBufferCallback(
+  speak: AvatarSpeaker['speak'],
+  stop?: () => void,
+) {
+  const entry: AvatarSpeaker = { speak, stop };
+  avatarSpeakers.push(entry);
+  return () => {
+    const i = avatarSpeakers.indexOf(entry);
+    if (i >= 0) avatarSpeakers.splice(i, 1);
+  };
+}
+
+function finishSpeech(onEnd?: () => void) {
+  if (!isCancelled) {
+    isSpeakingCallback?.(false);
+    onEnd?.();
+  }
+}
+
+/** Hands the audio to the on-screen avatar. Returns false if no avatar could play it. */
+async function playThroughAvatar(blob: Blob, text: string, lang: Language, onEnd?: () => void): Promise<boolean> {
+  const avatar = avatarSpeakers[avatarSpeakers.length - 1];
+  if (!avatar) return false;
+  try {
+    decodeCtx ??= new AudioContext();
+    const buf = await decodeCtx.decodeAudioData(await blob.arrayBuffer());
+    if (isCancelled) return true;
+    if (avatar.speak(buf, text, lang) === false) return false;
+    activeSpeechTimeout = window.setTimeout(() => {
+      activeSpeechTimeout = null;
+      finishSpeech(onEnd);
+    }, buf.duration * 1000 + 300);
+    return true;
+  } catch (err) {
+    console.warn('[TTS] Avatar playback failed, using plain audio:', err);
+    return false;
+  }
 }
 
 function stripMarkdown(text: string): string {
@@ -100,8 +143,7 @@ function getVoice(lang: Language): SpeechSynthesisVoice | null {
 
 async function playBlob(blob: Blob, text: string, lang: Language, onEnd?: () => void): Promise<void> {
   if (isCancelled) return;
-  void text;
-  void lang;
+  if (await playThroughAvatar(blob, text, lang, onEnd)) return;
 
   const url = URL.createObjectURL(blob);
   const audio = new Audio(url);
@@ -181,7 +223,7 @@ async function speakPreset(presetKey: PresetKey, lang: Language, onEnd?: () => v
     }
 
     const blob = await response.blob();
-    await playBlob(blob, '', lang, onEnd);
+    await playBlob(blob, lastText, lang, onEnd);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     console.warn(`[TTS] Preset '${presetKey}' failed, using browser fallback:`, message);
@@ -304,6 +346,9 @@ export function speak(text: string, lang: Language, onEnd?: () => void, options?
 
 export function stopSpeaking(): void {
   isCancelled = true;
+  avatarSpeakers.forEach((a) => {
+    try { a.stop?.(); } catch { /* avatar may be unmounting */ }
+  });
   window.speechSynthesis?.cancel();
   if (activeSpeechTimeout !== null) {
     window.clearTimeout(activeSpeechTimeout);

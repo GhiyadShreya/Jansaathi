@@ -9,9 +9,10 @@
  *  - All other props, glow, pulse ring, and mood badge are UNCHANGED.
  */
 
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { GLBAvatar } from './GLBAvatar';
+import { GLBAvatar, GLBAvatarHandle } from './GLBAvatar';
+import { registerAudioBufferCallback } from '../services/tts';
 
 interface AvatarProps {
   isSpeaking: boolean;
@@ -31,6 +32,14 @@ export const Avatar: React.FC<AvatarProps> = ({
     size === 'sm' ? { width: 80,  height: 80  } :
     size === 'md' ? { width: 160, height: 160 } :
                     { width: 260, height: 260 };
+
+  const avatarRef = useRef<GLBAvatarHandle>(null);
+
+  // Route chat TTS audio through this avatar so it lip-syncs.
+  useEffect(() => registerAudioBufferCallback(
+    (buf, text, lang) => avatarRef.current?.speakAudio(buf, text, lang) ?? false,
+    () => avatarRef.current?.stopSpeech(),
+  ), []);
 
   // GLBAvatar mood passthrough (TalkingHead mood names)
   const glbMood =
@@ -59,6 +68,7 @@ export const Avatar: React.FC<AvatarProps> = ({
 
       {/* GLB Avatar — Azure TTS + language-aware voice */}
       <GLBAvatar
+        ref={avatarRef}
         glbUrl="/avatar.glb"
         mood={glbMood}
         isSpeaking={isSpeaking}
