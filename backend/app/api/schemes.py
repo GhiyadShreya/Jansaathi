@@ -1,3 +1,5 @@
+import re
+
 from fastapi import APIRouter
 
 from app.models.models import SchemeRequest
@@ -70,6 +72,59 @@ def _normalize_scheme_language(schemes: list[dict], language: str) -> list[dict]
     return normalized_schemes
 
 
+_KEYWORDS = {
+    "farmer": ["farmer", "farming", "kisan", "agricultur", "किसान", "खेती", "ખેડૂત", "ખેતી", "ਕਿਸਾਨ", "ਖੇਤੀ"],
+    "student": ["student", "studying", "छात्र", "विद्यार्थी", "વિદ્યાર્થી", "ਵਿਦਿਆਰਥੀ"],
+    "business": ["business", "shop", "vendor", "self-employed", "self employed", "entrepreneur", "trader",
+                 "व्यापार", "व्यवसायी", "दुकान", "વેપાર", "દુકાન", "ਕਾਰੋਬਾਰ", "ਦੁਕਾਨ"],
+    "female": ["female", "woman", "women", "महिला", "स्त्री", "મહિલા", "સ્ત્રી", "ਔਰਤ", "ਮਹਿਲਾ"],
+}
+_LAKH_WORDS = ("lakh", "lac", "लाख", "લાખ", "ਲੱਖ")
+_LOW_INCOME = 250_000
+
+
+def _has(text: str, key: str) -> bool:
+    t = (text or "").lower()
+    return any(k in t for k in _KEYWORDS[key])
+
+
+def _number(text: str):
+    t = (text or "").lower().replace(",", "")
+    m = re.search(r"\d+(?:\.\d+)?", t)
+    if not m:
+        return None
+    value = float(m.group())
+    if any(w in t for w in _LAKH_WORDS):
+        value *= 100_000
+    return value
+
+
+def _rule_based_match(profile: dict, language: str) -> list[dict]:
+    """Offline fallback when the AI is unavailable: simple, explainable rules on the profile."""
+    occupation = profile.get("occupation", "")
+    gender = (profile.get("gender") or "").strip().lower()
+    category = (profile.get("category") or "").upper()
+    income = _number(profile.get("income", ""))
+    age = _number(profile.get("age", ""))
+    low_income = income is not None and income <= _LOW_INCOME
+    female = gender in ("f", "female") or _has(gender, "female")
+
+    matched_ids = []
+    if _has(occupation, "farmer"):
+        matched_ids.append("pmkisan")
+    if (age is not None and age >= 70) or low_income:
+        matched_ids.append("ayushman")
+    if _has(occupation, "student") and category in ("SC", "ST", "OBC") and (income is None or low_income):
+        matched_ids.append("scholarship")
+    if female and (age is None or age >= 18) and (income is None or low_income):
+        matched_ids.append("ujjwala")
+    if _has(occupation, "business"):
+        matched_ids.append("mudra")
+
+    by_id = {s["id"]: s for s in _get_demo_schemes(language)}
+    return [by_id[i] for i in matched_ids if i in by_id]
+
+
 @router.get("/demo")
 async def get_demo_schemes():
     return {"schemes": _DEMO_SCHEMES}
@@ -84,4 +139,8 @@ async def match_schemes(request: SchemeRequest):
         )
         return {"schemes": _normalize_scheme_language(schemes, request.language.value)}
     except Exception as e:
-        return {"schemes": _get_demo_schemes(request.language.value)[:3], "fallback": True, "error": str(e)}
+        return {
+            "schemes": _rule_based_match(request.profile.model_dump(), request.language.value),
+            "fallback": True,
+            "error": str(e),
+        }

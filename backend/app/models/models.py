@@ -1,4 +1,4 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, model_validator
 from typing import List, Optional
 from enum import Enum
 
@@ -20,6 +20,18 @@ class UserProfile(BaseModel):
     gender: str = ""
     phone: Optional[str] = None
     documents: List[str] = []
+
+    @model_validator(mode="before")
+    @classmethod
+    def coerce_text_fields(cls, value):
+        # Accept numbers (age: 45) as well as strings ("45") from any client.
+        if not isinstance(value, dict):
+            return value
+        data = dict(value)
+        for field in ("name", "age", "occupation", "state", "income", "category", "gender"):
+            if field in data:
+                data[field] = "" if data[field] is None else str(data[field])
+        return data
 
 
 class ChatRequest(BaseModel):
