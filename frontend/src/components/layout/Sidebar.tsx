@@ -6,6 +6,7 @@ import { PlayStopButton } from '../ui/PlayStopButton';
 import { speak, stopSpeaking } from '../../services/tts';
 import { Tab } from '../../hooks/useAppState';
 import { getNotificationCopy } from '../../utils/notificationText';
+import { tr } from '../../utils/i18n';
 
 interface SidebarProps {
   language: Language;
@@ -43,7 +44,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       />
 
       <div className="mt-5">
-        <h2 className="text-xl font-black text-gray-900" style={{ fontFamily: "'Baloo 2', cursive" }}>
+        <h2 className="text-xl font-black text-gray-900" style={{ fontFamily: "'Baloo 2', 'Baloo Bhai 2', 'Baloo Paaji 2', cursive" }}>
           Saathi
         </h2>
         <p className="text-sm text-gray-500 mt-1.5 leading-relaxed px-2">
@@ -66,7 +67,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           style={{ background: '#EDE9FE', color: '#6D28D9' }}
         >
           <MessageSquare size={20} />
-          {language === 'hi' ? 'पूछें' : language === 'pa' ? 'ਪੁੱਛੋ' : language === 'gu' ? 'પૂछो' : 'Ask'}
+          {language === 'hi' ? 'पूछें' : language === 'pa' ? 'ਪੁੱਛੋ' : language === 'gu' ? 'પૂછો' : 'Ask'}
         </button>
         <button
           onClick={() => setActiveTab('verify')}
@@ -74,7 +75,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           style={{ background: '#D1FAE5', color: '#065F46' }}
         >
           <ShieldCheck size={20} />
-          {language === 'hi' ? 'सत्यापित' : language === 'pa' ? 'ਤਸਦੀਕ' : 'Verify'}
+          {tr(language, { en: 'Verify', hi: 'सत्यापित', pa: 'ਤਸਦੀਕ', gu: 'ચકાસો' })}
         </button>
       </div>
     </div>
@@ -83,7 +84,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     <div className="rounded-3xl p-5" style={{ background: 'white', border: '1px solid #F0EDE8' }}>
       <div className="flex items-center justify-between mb-3">
         <h3 className="text-xs font-black uppercase tracking-wider text-gray-400">
-          {language === 'hi' ? 'हाल की सूचनाएं' : 'Recent Alerts'}
+          {tr(language, { en: 'Recent Alerts', hi: 'हाल की सूचनाएं', pa: 'ਤਾਜ਼ਾ ਸੂਚਨਾਵਾਂ', gu: 'તાજેતરની સૂચનાઓ' })}
         </h3>
         {unreadCount > 0 && (
           <span className="text-[10px] px-2 py-0.5 rounded-full font-black text-white"

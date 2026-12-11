@@ -52,7 +52,7 @@ const LABELS: Record<Language, { required: string; uploaded: string; missingMsg:
   gu: {
     required: 'જરૂરી દસ્તાવેજો',
     uploaded: '(અપલોડ કરેલ)',
-    missingMsg: (n) => `તમારે ${n} દસ્તાવેજ(જો) ખૂટે છે. તમે તેમને તમારી પ્રોફાઇલમાં અપલોડ કરી શકો છો અથવા DigiLocker કનેક્ટ કરી શકો છો.`,
+    missingMsg: (n) => `તમારા ${n} દસ્તાવેજ ખૂટે છે. તમે તેમને તમારી પ્રોફાઇલમાં અપલોડ કરી શકો છો અથવા DigiLocker કનેક્ટ કરી શકો છો.`,
     uploadManual: 'જાતે અપલોડ કરો',
     digilocker: 'અથવા DigiLocker થી ચકાસો',
   },

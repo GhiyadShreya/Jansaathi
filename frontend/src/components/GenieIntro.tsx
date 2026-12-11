@@ -201,7 +201,7 @@ export const GenieIntro: React.FC<GenieIntroProps> = ({ onComplete }) => {
         animate={{ opacity: phase === 'speak' || phase === 'done' ? 1 : 0, y: phase === 'speak' ? 0 : 20 }}
         transition={{ duration: 0.6 }}
       >
-        <h1 className="text-4xl font-black text-white" style={{ fontFamily: "'Baloo 2', cursive" }}>
+        <h1 className="text-4xl font-black text-white" style={{ fontFamily: "'Baloo 2', 'Baloo Bhai 2', 'Baloo Paaji 2', cursive" }}>
           Jan<span style={{ color: '#F59E0B' }}>Saathi</span>
         </h1>
         <p className="text-violet-300 text-sm mt-1">आपका सरकारी साथी • Your Government Companion</p>

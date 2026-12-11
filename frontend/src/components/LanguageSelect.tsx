@@ -132,7 +132,7 @@ export const LanguageSelect: React.FC<LanguageSelectProps> = ({ onSelect }) => {
             <span className="text-2xl">🏛️</span>
           </div>
           <div>
-            <h1 className="text-2xl font-black" style={{ fontFamily: "'Baloo 2', cursive", color: '#1A1A2E' }}>
+            <h1 className="text-2xl font-black" style={{ fontFamily: "'Baloo 2', 'Baloo Bhai 2', 'Baloo Paaji 2', cursive", color: '#1A1A2E' }}>
               Jan<span style={{ color: '#FF6B35' }}>Saathi</span>
             </h1>
             <p className="text-xs text-gray-500">आपका सरकारी साथी</p>
@@ -146,7 +146,7 @@ export const LanguageSelect: React.FC<LanguageSelectProps> = ({ onSelect }) => {
           animate={{ y: 0, opacity: 1 }}
           transition={{ delay: 0.3 }}
         >
-          <h2 className="text-3xl font-black mb-2" style={{ color: '#1A1A2E', fontFamily: "'Baloo 2', cursive" }}>
+          <h2 className="text-3xl font-black mb-2" style={{ color: '#1A1A2E', fontFamily: "'Baloo 2', 'Baloo Bhai 2', 'Baloo Paaji 2', cursive" }}>
             अपनी भाषा चुनें
           </h2>
           <p className="text-lg text-gray-500">Choose Your Language</p>

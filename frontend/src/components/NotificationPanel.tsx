@@ -26,14 +26,14 @@ export const NotificationPanel: React.FC<NotificationPanelProps> = ({
     en: 'Notifications',
     hi: 'सूचनाएं',
     pa: 'ਸੂਚਨਾਵਾਂ',
-    gu: 'સૂचनाओ',
+    gu: 'સૂચનાઓ',
   };
 
   const markAllLabels: Record<Language, string> = {
     en: 'Mark all read',
     hi: 'सभी पढ़ा',
     pa: 'ਸਭ ਪੜ੍ਹਿਆ',
-    gu: 'બધા વਾਂਚ્યा',
+    gu: 'બધી વાંચી લીધી',
   };
 
   return (

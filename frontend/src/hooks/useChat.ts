@@ -4,6 +4,7 @@ import { getChatReply } from '../services/api';
 import { speak, speakSegments, stopSpeaking, replayLast, registerSpeakingCallback, initSpeechRecognition } from '../services/tts';
 import { storage } from '../services/storage';
 import { isFlowAvailable, startFlowRecording, FlowRecording, Transcription } from '../services/stt';
+import { tr } from '../utils/i18n';
 
 export interface ChatMessage {
   role: 'user' | 'ai';
@@ -58,7 +59,7 @@ export function useChat(profile: UserProfile, language: Language) {
     } else {
       setIsRecording(false);
       speak(
-        language === 'hi' ? 'यह ब्राउज़र वॉइस का समर्थन नहीं करता।' : 'Voice not supported in this browser.',
+        tr(language, { en: 'Voice not supported in this browser.', hi: 'यह ब्राउज़र वॉइस का समर्थन नहीं करता।', pa: 'ਇਹ ਬ੍ਰਾਊਜ਼ਰ ਆਵਾਜ਼ ਨੂੰ ਸਪੋਰਟ ਨਹੀਂ ਕਰਦਾ।', gu: 'આ બ્રાઉઝર અવાજને સપોર્ટ કરતું નથી.' }),
         language
       );
     }

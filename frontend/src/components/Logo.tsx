@@ -58,7 +58,7 @@ export const Logo: React.FC<LogoProps> = ({ size = 'md' }) => {
       <div>
         <h1
           className={`font-black leading-none tracking-tight ${size === 'sm' ? 'text-lg' : size === 'md' ? 'text-xl' : 'text-2xl'}`}
-          style={{ fontFamily: "'Baloo 2', cursive", color: '#1A1A2E' }}
+          style={{ fontFamily: "'Baloo 2', 'Baloo Bhai 2', 'Baloo Paaji 2', cursive", color: '#1A1A2E' }}
         >
           Jan<span style={{ color: '#FF6B35' }}>Saathi</span>
         </h1>

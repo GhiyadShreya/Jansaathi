@@ -40,8 +40,27 @@ const components: Components = {
   code: ({ children }) => <code className="px-1 rounded" style={{ background: '#F0EDE8' }}>{children}</code>,
 };
 
+/** "**A** – … । **B** – …" in one paragraph: matches each "**Name** –" / "**Name**:" item. */
+const BOLD_ITEM = /\*\*[^*\n]+\*\*\s*(?:\([^)\n]*\)\s*)?[–:-]/g;
+
+/**
+ * Sometimes the AI runs a list of schemes together in one paragraph. Put each scheme
+ * on its own bullet line so the reply stays readable (paragraphs with a single item,
+ * and replies that are already lists, are left alone).
+ */
+export function listifySchemes(text: string): string {
+  return text.split(/\n{2,}/).map(par => {
+    if (/^\s*([-*+]|\d+\.)\s/m.test(par) || (par.match(BOLD_ITEM) ?? []).length < 2) return par;
+    const items = par.split(/(?<=[।.!?)])\s+(?=\*\*[^*\n]+\*\*\s*(?:\([^)\n]*\)\s*)?[–:-])/);
+    if (items.length < 2) return par;
+    // Text before the first bold item (an intro sentence) stays a paragraph.
+    const intro = items[0].trimStart().startsWith('**') ? [] : [items.shift()!];
+    return [...intro, items.map(i => `- ${i.trim()}`).join('\n')].join('\n\n');
+  }).join('\n\n');
+}
+
 export const ChatMarkdown: React.FC<{ text: string }> = ({ text }) => (
   <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
-    {text}
+    {listifySchemes(text)}
   </ReactMarkdown>
 );

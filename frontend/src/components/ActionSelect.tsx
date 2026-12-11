@@ -25,11 +25,13 @@ const ACTIONS = [
     id: 'chat' as const,
     emoji: '💬',
     en: 'Ask JanSaathi',
-    hi: 'जानसाथी से पूछें',
-    pa: 'ਜਾਨਸਾਥੀ ਤੋਂ ਪੁੱਛੋ',
-    gu: 'જાણ સાથી ને પૂછો',
+    hi: 'जनसाथी से पूछें',
+    pa: 'ਜਨਸਾਥੀ ਨੂੰ ਪੁੱਛੋ',
+    gu: 'જનસાથીને પૂછો',
     desc_en: 'Talk to your AI helper',
     desc_hi: 'AI सहायक से बात करें',
+    desc_pa: 'ਆਪਣੇ AI ਸਹਾਇਕ ਨਾਲ ਗੱਲ ਕਰੋ',
+    desc_gu: 'તમારા AI સહાયક સાથે વાત કરો',
     color: '#7C3AED',
     bg: 'linear-gradient(135deg, #EDE9FE, #DDD6FE)',
     icon: (
@@ -52,6 +54,8 @@ const ACTIONS = [
     gu: 'પ્રોફાઇલ અપડેટ કરો',
     desc_en: 'Add your details',
     desc_hi: 'अपनी जानकारी भरें',
+    desc_pa: 'ਆਪਣੀ ਜਾਣਕਾਰੀ ਭਰੋ',
+    desc_gu: 'તમારી માહિતી ભરો',
     color: '#059669',
     bg: 'linear-gradient(135deg, #D1FAE5, #A7F3D0)',
     icon: (
@@ -68,9 +72,11 @@ const ACTIONS = [
     en: 'Main Dashboard',
     hi: 'मुख्य डैशबोर्ड',
     pa: 'ਮੁੱਖ ਡੈਸ਼ਬੋਰਡ',
-    gu: 'મुখ्य ડेशबोर्ड',
+    gu: 'મુખ્ય ડેશબોર્ડ',
     desc_en: 'See your schemes',
     desc_hi: 'योजनाएं देखें',
+    desc_pa: 'ਆਪਣੀਆਂ ਯੋਜਨਾਵਾਂ ਵੇਖੋ',
+    desc_gu: 'તમારી યોજનાઓ જુઓ',
     color: '#D97706',
     bg: 'linear-gradient(135deg, #FEF3C7, #FDE68A)',
     icon: (
@@ -133,13 +139,13 @@ export const ActionSelect: React.FC<ActionSelectProps> = ({ language, onSelect }
     language === 'hi' ? action.hi : language === 'pa' ? action.pa : language === 'gu' ? action.gu : action.en;
 
   const getDesc = (action: typeof ACTIONS[0]) =>
-    language === 'hi' ? action.desc_hi : action.desc_en;
+    language === 'hi' ? action.desc_hi : language === 'pa' ? action.desc_pa : language === 'gu' ? action.desc_gu : action.desc_en;
 
   const labels: Record<Language, { title: string; subtitle: string }> = {
     en: { title: 'What would you like to do?', subtitle: 'Tap to select' },
     hi: { title: 'आप क्या करना चाहते हैं?', subtitle: 'चुनने के लिए टैप करें' },
     pa: { title: 'ਤੁਸੀਂ ਕੀ ਕਰਨਾ ਚਾਹੁੰਦੇ ਹੋ?', subtitle: 'ਚੁਣਨ ਲਈ ਟੈਪ ਕਰੋ' },
-    gu: { title: 'તమे ਸ਼ੂ ਕਰਵਾ ਮਾਂਗੋ ਛੋ?', subtitle: 'पसंद करवा टॅप करो' },
+    gu: { title: 'તમે શું કરવા માંગો છો?', subtitle: 'પસંદ કરવા માટે ટૅપ કરો' },
   };
 
   return (
@@ -187,7 +193,7 @@ export const ActionSelect: React.FC<ActionSelectProps> = ({ language, onSelect }
         <div className="text-center mb-4">
           <h2
             className="text-2xl font-black mb-1"
-            style={{ color: '#1A1A2E', fontFamily: "'Baloo 2', cursive" }}
+            style={{ color: '#1A1A2E', fontFamily: "'Baloo 2', 'Baloo Bhai 2', 'Baloo Paaji 2', cursive" }}
           >
             {labels[language].title}
           </h2>
@@ -215,7 +221,7 @@ export const ActionSelect: React.FC<ActionSelectProps> = ({ language, onSelect }
             <div className="flex-1">
               <p
                 className="text-lg font-black leading-tight"
-                style={{ color: action.color, fontFamily: "'Baloo 2', cursive" }}
+                style={{ color: action.color, fontFamily: "'Baloo 2', 'Baloo Bhai 2', 'Baloo Paaji 2', cursive" }}
               >
                 {getName(action)}
               </p>

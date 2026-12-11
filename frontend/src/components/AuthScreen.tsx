@@ -96,7 +96,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ language, onLogin, onClo
               <ShieldCheck size={32} className="text-orange-500" />
             </div>
           </div>
-          <h2 className="text-2xl font-black text-white" style={{ fontFamily: "'Baloo 2', cursive" }}>
+          <h2 className="text-2xl font-black text-white" style={{ fontFamily: "'Baloo 2', 'Baloo Bhai 2', 'Baloo Paaji 2', cursive" }}>
             {L.title}
           </h2>
           <p className="text-orange-100 text-sm mt-1">{L.subtitle}</p>
@@ -127,7 +127,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ language, onLogin, onClo
               type="submit"
               disabled={phone.length < 10}
               className="w-full mt-6 py-4 rounded-2xl font-black text-white text-base transition-all flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
-              style={{ background: 'linear-gradient(135deg, #1A1A2E, #2D1458)', fontFamily: "'Baloo 2', cursive" }}
+              style={{ background: 'linear-gradient(135deg, #1A1A2E, #2D1458)', fontFamily: "'Baloo 2', 'Baloo Bhai 2', 'Baloo Paaji 2', cursive" }}
             >
               {L.continue} <ArrowRight size={18} />
             </button>

@@ -8,6 +8,7 @@ import { Avatar } from '../Avatar';
 import { PlayStopButton } from '../ui/PlayStopButton';
 import { QUICK_PROMPTS } from '../../constants/quickPrompts';
 import { useChat } from '../../hooks/useChat';
+import { tr } from '../../utils/i18n';
 
 interface ChatTabProps {
   language: Language;
@@ -49,7 +50,7 @@ export const ChatTab: React.FC<ChatTabProps> =({ language, profile, chat }) => (
         />
         <div>
           <h3 className="font-black text-gray-900">
-            {language === 'hi' ? 'साथी AI' : language === 'pa' ? 'ਸਾਥੀ AI' : 'Saathi AI'}
+            {language === 'hi' ? 'साथी AI' : language === 'pa' ? 'ਸਾਥੀ AI' : language === 'gu' ? 'સાથી AI' : 'Saathi AI'}
           </h3>
           <div className="flex items-center gap-1.5">
             <div className="w-1.5 h-1.5 rounded-full bg-green-500" />
@@ -72,7 +73,7 @@ export const ChatTab: React.FC<ChatTabProps> =({ language, profile, chat }) => (
           style={{ background: '#FEE2E2', color: '#DC2626' }}
         >
           <X size={12} />
-          {language === 'hi' ? 'साफ करें' : 'Clear'}
+          {tr(language, { en: 'Clear', hi: 'साफ करें', pa: 'ਸਾਫ਼ ਕਰੋ', gu: 'સાફ કરો' })}
         </button>
       </div>
     </div>
@@ -83,11 +84,11 @@ export const ChatTab: React.FC<ChatTabProps> =({ language, profile, chat }) => (
         <div className="flex flex-col items-center justify-center h-full text-center gap-5">
           <div className="text-6xl">🧞‍♀️</div>
           <div>
-            <h4 className="text-lg font-black text-gray-800" style={{ fontFamily: "'Baloo 2', cursive" }}>
-              {language === 'hi' ? 'नमस्ते! मैं Saathi हूँ' : "Namaste! I'm Saathi"}
+            <h4 className="text-lg font-black text-gray-800" style={{ fontFamily: "'Baloo 2', 'Baloo Bhai 2', 'Baloo Paaji 2', cursive" }}>
+              {language === 'hi' ? 'नमस्ते! मैं साथी हूँ' : language === 'pa' ? 'ਸਤ ਸ੍ਰੀ ਅਕਾਲ! ਮੈਂ ਸਾਥੀ ਹਾਂ' : language === 'gu' ? 'નમસ્તે! હું સાથી છું' : "Namaste! I'm Saathi"}
             </h4>
             <p className="text-sm text-gray-400 mt-1">
-              {language === 'hi' ? 'मुझसे किसी भी सरकारी योजना के बारे में पूछें' : 'Ask me anything about government schemes'}
+              {language === 'hi' ? 'मुझसे किसी भी सरकारी योजना के बारे में पूछें' : language === 'pa' ? 'ਮੈਨੂੰ ਕਿਸੇ ਵੀ ਸਰਕਾਰੀ ਯੋਜਨਾ ਬਾਰੇ ਪੁੱਛੋ' : language === 'gu' ? 'મને કોઈ પણ સરકારી યોજના વિશે પૂછો' : 'Ask me anything about government schemes'}
             </p>
           </div>
           <div className="flex flex-wrap justify-center gap-2 max-w-sm">
@@ -162,7 +163,7 @@ export const ChatTab: React.FC<ChatTabProps> =({ language, profile, chat }) => (
           value={chat.inputText}
           onChange={e => chat.setInputText(e.target.value)}
           onKeyDown={e => e.key === 'Enter' && !e.shiftKey && (e.preventDefault(), chat.sendMessage())}
-          placeholder={language === 'hi' ? 'अपना सवाल लिखें...' : language === 'pa' ? 'ਆਪਣਾ ਸਵਾਲ ਲਿਖੋ...' : 'Type your question here...'}
+          placeholder={language === 'hi' ? 'अपना सवाल लिखें...' : language === 'pa' ? 'ਆਪਣਾ ਸਵਾਲ ਲਿਖੋ...' : language === 'gu' ? 'તમારો પ્રશ્ન લખો...' : 'Type your question here...'}
           rows={1}
           className="w-full pl-5 pr-28 py-4 rounded-3xl text-sm outline-none resize-none"
           style={{ background: 'white', border: '2px solid #F0EDE8', color: '#374151' }}
@@ -183,7 +184,7 @@ export const ChatTab: React.FC<ChatTabProps> =({ language, profile, chat }) => (
             style={{ background: 'linear-gradient(135deg, #FF6B35, #F59E0B)', color: 'white' }}
           >
             <Send size={16} />
-            {language === 'hi' ? 'भेजें' : 'Send'}
+            {tr(language, { en: 'Send', hi: 'भेजें', pa: 'ਭੇਜੋ', gu: 'મોકલો' })}
           </button>
         </div>
       </div>

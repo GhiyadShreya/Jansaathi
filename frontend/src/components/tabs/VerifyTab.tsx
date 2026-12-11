@@ -6,6 +6,7 @@ import { Language, UserProfile } from '../../types';
 import { verifyDocument } from '../../services/api';
 import { speak } from '../../services/tts';
 import { Tab } from '../../hooks/useAppState';
+import { tr } from '../../utils/i18n';
 
 const SCHEME_OPTIONS = [
   'Post-Matric Scholarship',
@@ -61,11 +62,11 @@ export const VerifyTab: React.FC<VerifyTabProps> = ({ language, profile, setActi
             🛡️
           </div>
           <div>
-            <h2 className="text-xl font-black text-green-900" style={{ fontFamily: "'Baloo 2', cursive" }}>
-              {language === 'hi' ? 'दस्तावेज़ सत्यापन' : 'Document Verification'}
+            <h2 className="text-xl font-black text-green-900" style={{ fontFamily: "'Baloo 2', 'Baloo Bhai 2', 'Baloo Paaji 2', cursive" }}>
+              {tr(language, { en: 'Document Verification', hi: 'दस्तावेज़ सत्यापन', pa: 'ਦਸਤਾਵੇਜ਼ ਤਸਦੀਕ', gu: 'દસ્તાવેજ ચકાસણી' })}
             </h2>
             <p className="text-sm text-green-700">
-              {language === 'hi' ? 'जांचें कि आपके दस्तावेज़ सही हैं' : 'Check if your documents are valid'}
+              {tr(language, { en: 'Check if your documents are valid', hi: 'जांचें कि आपके दस्तावेज़ सही हैं', pa: 'ਜਾਂਚੋ ਕਿ ਤੁਹਾਡੇ ਦਸਤਾਵੇਜ਼ ਸਹੀ ਹਨ', gu: 'તપાસો કે તમારા દસ્તાવેજો માન્ય છે' })}
             </p>
           </div>
         </div>
@@ -77,7 +78,7 @@ export const VerifyTab: React.FC<VerifyTabProps> = ({ language, profile, setActi
         {/* Scheme select */}
         <div>
           <label className="block text-xs font-black uppercase tracking-wider text-gray-400 mb-2">
-            🏛️ {language === 'hi' ? 'योजना चुनें' : 'Select Scheme'}
+            🏛️ {tr(language, { en: 'Select Scheme', hi: 'योजना चुनें', pa: 'ਯੋਜਨਾ ਚੁਣੋ', gu: 'યોજના પસંદ કરો' })}
           </label>
           <select
             value={selectedScheme}
@@ -94,19 +95,19 @@ export const VerifyTab: React.FC<VerifyTabProps> = ({ language, profile, setActi
         {/* Documents */}
         <div>
           <label className="block text-xs font-black uppercase tracking-wider text-gray-400 mb-2">
-            📄 {language === 'hi' ? 'आपके दस्तावेज़' : 'Your Documents'}
+            📄 {tr(language, { en: 'Your Documents', hi: 'आपके दस्तावेज़', pa: 'ਤੁਹਾਡੇ ਦਸਤਾਵੇਜ਼', gu: 'તમારા દસ્તાવેજો' })}
           </label>
           {profile.documents.length === 0 ? (
             <div className="p-6 rounded-2xl text-center border-2 border-dashed" style={{ borderColor: '#F0EDE8' }}>
               <p className="text-sm text-gray-400">
-                {language === 'hi' ? 'प्रोफ़ाइल में दस्तावेज़ जोड़ें।' : 'Add documents in your Profile section.'}
+                {tr(language, { en: 'Add documents in your Profile section.', hi: 'प्रोफ़ाइल में दस्तावेज़ जोड़ें।', pa: 'ਆਪਣੀ ਪ੍ਰੋਫਾਈਲ ਵਿੱਚ ਦਸਤਾਵੇਜ਼ ਜੋੜੋ।', gu: 'તમારી પ્રોફાઇલમાં દસ્તાવેજો ઉમેરો.' })}
               </p>
               <button
                 onClick={() => setActiveTab('profile')}
                 className="mt-3 px-4 py-2 rounded-xl text-xs font-bold transition-all hover:scale-105"
                 style={{ background: '#FFF7ED', color: '#D97706' }}
               >
-                {language === 'hi' ? 'प्रोफ़ाइल जाएं →' : 'Go to Profile →'}
+                {tr(language, { en: 'Go to Profile →', hi: 'प्रोफ़ाइल जाएं →', pa: 'ਪ੍ਰੋਫਾਈਲ ਤੇ ਜਾਓ →', gu: 'પ્રોફાઇલ પર જાઓ →' })}
               </button>
             </div>
           ) : (
@@ -127,7 +128,7 @@ export const VerifyTab: React.FC<VerifyTabProps> = ({ language, profile, setActi
             onClick={handleVerify}
             disabled={isLoading || profile.documents.length === 0}
             className="w-full py-4 rounded-2xl font-black text-white text-base transition-all flex items-center justify-center gap-2 disabled:opacity-50"
-            style={{ background: isLoading ? '#9CA3AF' : 'linear-gradient(135deg, #059669, #10B981)', fontFamily: "'Baloo 2', cursive" }}
+            style={{ background: isLoading ? '#9CA3AF' : 'linear-gradient(135deg, #059669, #10B981)', fontFamily: "'Baloo 2', 'Baloo Bhai 2', 'Baloo Paaji 2', cursive" }}
           >
             {isLoading ? (
               <>
@@ -136,10 +137,10 @@ export const VerifyTab: React.FC<VerifyTabProps> = ({ language, profile, setActi
                   animate={{ rotate: 360 }}
                   transition={{ duration: 0.8, repeat: Infinity, ease: 'linear' }}
                 />
-                {language === 'hi' ? 'जाँच हो रही है...' : 'Verifying...'}
+                {tr(language, { en: 'Verifying...', hi: 'जाँच हो रही है...', pa: 'ਜਾਂਚ ਹੋ ਰਹੀ ਹੈ...', gu: 'ચકાસણી થઈ રહી છે...' })}
               </>
             ) : (
-              <><ShieldCheck size={20} /> {language === 'hi' ? 'सत्यापित करें' : 'Verify Now'}</>
+              <><ShieldCheck size={20} /> {tr(language, { en: 'Verify Now', hi: 'सत्यापित करें', pa: 'ਹੁਣੇ ਤਸਦੀਕ ਕਰੋ', gu: 'હમણાં ચકાસો' })}</>
             )}
           </button>
           
@@ -148,7 +149,7 @@ export const VerifyTab: React.FC<VerifyTabProps> = ({ language, profile, setActi
             target="_blank"
             rel="noopener noreferrer"
             className="w-full flex items-center justify-center gap-2 py-3.5 rounded-2xl text-sm font-bold transition-all hover:opacity-90 cursor-pointer shadow-sm border border-[#173F5F]"
-            style={{ background: 'linear-gradient(to right, #0F2027, #203A43, #2C5364)', color: 'white', fontFamily: "'Baloo 2', cursive" }}
+            style={{ background: 'linear-gradient(to right, #0F2027, #203A43, #2C5364)', color: 'white', fontFamily: "'Baloo 2', 'Baloo Bhai 2', 'Baloo Paaji 2', cursive" }}
           >
             <ShieldCheck size={18} className="text-blue-400" />
             {digilockerLabels[language]}
@@ -172,8 +173,8 @@ export const VerifyTab: React.FC<VerifyTabProps> = ({ language, profile, setActi
                 <span className="text-2xl">{result.valid ? '✅' : '❌'}</span>
                 <h4 className="font-black text-gray-900">
                   {result.valid
-                    ? (language === 'hi' ? 'सत्यापन सफल!' : 'Verification Successful!')
-                    : (language === 'hi' ? 'सत्यापन असफल' : 'Verification Failed')}
+                    ? (tr(language, { en: 'Verification Successful!', hi: 'सत्यापन सफल!', pa: 'ਤਸਦੀਕ ਸਫਲ!', gu: 'ચકાસણી સફળ!' }))
+                    : (tr(language, { en: 'Verification Failed', hi: 'सत्यापन असफल', pa: 'ਤਸਦੀਕ ਅਸਫਲ', gu: 'ચકાસણી નિષ્ફળ' }))}
                 </h4>
               </div>
               <p className="text-sm leading-relaxed" style={{ color: result.valid ? '#166534' : '#991B1B' }}>

@@ -3,6 +3,7 @@ import { motion } from 'motion/react';
 import { Scheme, Language, UserProfile } from '../types';
 import { ExternalLink, CheckCircle2, ChevronDown } from 'lucide-react';
 import { DocumentChecklist } from './DocumentChecklist';
+import { tr } from '../utils/i18n';
 
 interface SchemeListProps {
   schemes: Scheme[];
@@ -183,7 +184,7 @@ export const SchemeList: React.FC<SchemeListProps> = ({ schemes, isLoading, lang
                   <CheckCircle2 size={14} className="text-green-500 mt-0.5 shrink-0" />
                   <div>
                     <p className="text-[10px] font-black uppercase tracking-wider text-gray-400">
-                      {language === 'hi' ? 'लाभ' : 'Benefits'}
+                      {tr(language, { en: 'Benefits', hi: 'लाभ', pa: 'ਲਾਭ', gu: 'લાભ' })}
                     </p>
                     <p className="text-sm font-semibold text-gray-700">{displayScheme.benefits}</p>
                   </div>
@@ -192,7 +193,7 @@ export const SchemeList: React.FC<SchemeListProps> = ({ schemes, isLoading, lang
                   <span className="text-sm mt-0.5">✅</span>
                   <div>
                     <p className="text-[10px] font-black uppercase tracking-wider text-gray-400">
-                      {language === 'hi' ? 'पात्रता' : 'Eligibility'}
+                      {tr(language, { en: 'Eligibility', hi: 'पात्रता', pa: 'ਯੋਗਤਾ', gu: 'પાત્રતા' })}
                     </p>
                     <p className="text-sm text-gray-600">{displayScheme.eligibility}</p>
                   </div>
@@ -211,7 +212,7 @@ export const SchemeList: React.FC<SchemeListProps> = ({ schemes, isLoading, lang
                   style={{ background: '#FFF7ED', color: '#D97706' }}
                 >
                   <ExternalLink size={12} />
-                  {language === 'hi' ? 'विवरण देखें और आवेदन करें' : 'View Details & Apply'}
+                  {tr(language, { en: 'View Details & Apply', hi: 'विवरण देखें और आवेदन करें', pa: 'ਵੇਰਵੇ ਵੇਖੋ ਅਤੇ ਅਰਜ਼ੀ ਦਿਓ', gu: 'વિગતો જુઓ અને અરજી કરો' })}
                 </button>
               </div>
             </motion.div>

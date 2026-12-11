@@ -78,23 +78,23 @@ const LABELS: Record<Language, Record<string, string>> = {
   gu: {
     title: 'તમારી પ્રોફાઇલ',
     subtitle: 'સાચી યોજનાઓ શોધવામાં અમારી મદદ કરો',
-    name: 'પૂरું नाम',
-    age: 'ઉંમर',
-    state: 'राज्य',
-    occupation: 'व्यवसाय',
-    income: 'वार्षिक आय (₹)',
-    category: 'श्रेणी',
-    documents: 'दस्तावेज',
-    save: 'सेव करो अने योजना शोधो',
-    saving: 'योजनाओ शोधाई रही छे...',
-    namePh: 'तमारुं नाम लखो',
-    agePh: 'जेवा के 25',
-    occupationPh: 'जेवा के ખेडूत, विद्यार्थी',
-    incomePh: 'जेवा के 1,50,000',
-    selectState: 'राज्य पसंद करो',
-    selectCategory: 'श्रेणी पसंद करो',
-    uploadDoc: 'दस्तावेज अपलोड करो',
-    noDoc: 'हजी कोई दस्तावेज नथी',
+    name: 'પૂરું નામ',
+    age: 'ઉંમર',
+    state: 'રાજ્ય',
+    occupation: 'વ્યવસાય',
+    income: 'વાર્ષિક આવક (₹)',
+    category: 'શ્રેણી',
+    documents: 'દસ્તાવેજો',
+    save: 'સેવ કરો અને યોજનાઓ શોધો',
+    saving: 'યોજનાઓ શોધી રહ્યા છીએ...',
+    namePh: 'તમારું નામ લખો',
+    agePh: 'જેમ કે 25',
+    occupationPh: 'જેમ કે ખેડૂત, વિદ્યાર્થી',
+    incomePh: 'જેમ કે 1,50,000',
+    selectState: 'રાજ્ય પસંદ કરો',
+    selectCategory: 'શ્રેણી પસંદ કરો',
+    uploadDoc: 'દસ્તાવેજ અપલોડ કરો',
+    noDoc: 'હજી કોઈ દસ્તાવેજ નથી',
   },
 };
 
@@ -102,7 +102,7 @@ const CATEGORIES: Record<Language, string[]> = {
   en: ['General', 'OBC', 'SC', 'ST', 'Minority', 'EWS'],
   hi: ['सामान्य', 'OBC', 'SC', 'ST', 'अल्पसंख्यक', 'EWS'],
   pa: ['ਸਧਾਰਣ', 'OBC', 'SC', 'ST', 'ਘੱਟ ਗਿਣਤੀ', 'EWS'],
-  gu: ['સામान્ય', 'OBC', 'SC', 'ST', 'લઘુમતી', 'EWS'],
+  gu: ['સામાન્ય', 'OBC', 'SC', 'ST', 'લઘુમતી', 'EWS'],
 };
 
 export const ProfileForm: React.FC<ProfileFormProps> = ({ profile, setProfile, onSave, language, isSaving }) => {
@@ -201,7 +201,7 @@ export const ProfileForm: React.FC<ProfileFormProps> = ({ profile, setProfile, o
         onClick={onSave}
         disabled={isSaving}
         className="w-full py-4 rounded-2xl font-black text-white text-base transition-all flex items-center justify-center gap-3 shadow-lg relative overflow-hidden"
-        style={{ background: isSaving ? '#9CA3AF' : 'linear-gradient(135deg, #FF6B35, #F59E0B)', fontFamily: "'Baloo 2', cursive" }}
+        style={{ background: isSaving ? '#9CA3AF' : 'linear-gradient(135deg, #FF6B35, #F59E0B)', fontFamily: "'Baloo 2', 'Baloo Bhai 2', 'Baloo Paaji 2', cursive" }}
         whileHover={{ scale: isSaving ? 1 : 1.02 }}
         whileTap={{ scale: 0.98 }}
         custom={7} variants={fieldVariants} initial="hidden" animate="visible"

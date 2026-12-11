@@ -42,7 +42,7 @@ export default function App() {
   }} />;
 
   return (
-    <div className="min-h-screen" style={{ background: '#FBF8F4', fontFamily: "'Inter', sans-serif" }}>
+    <div className="min-h-screen" style={{ background: '#FBF8F4', fontFamily: "'Inter', 'Noto Sans Devanagari', 'Noto Sans Gujarati', 'Noto Sans Gurmukhi', system-ui, sans-serif" }}>
 
       <AnimatePresence>
         {showQuestionnaire && (
