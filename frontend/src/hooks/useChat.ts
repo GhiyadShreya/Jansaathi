@@ -3,6 +3,7 @@ import { Language, UserProfile } from '../types';
 import { getChatReply } from '../services/api';
 import { speak, speakSegments, stopSpeaking, replayLast, registerSpeakingCallback, initSpeechRecognition } from '../services/tts';
 import { storage } from '../services/storage';
+import { isFlowAvailable, startFlowRecording, FlowRecording, Transcription } from '../services/stt';
 
 export interface ChatMessage {
   role: 'user' | 'ai';
@@ -18,6 +19,10 @@ export function useChat(profile: UserProfile, language: Language) {
 
   const chatEndRef = useRef<HTMLDivElement>(null);
   const stopRecordingRef = useRef<(() => void) | null>(null);
+  const flowRecordingRef = useRef<FlowRecording | null>(null);
+  const startingRef = useRef(false);
+  /** Shown as a small "Transcribed by Wispr Flow" badge for the last voice message. */
+  const [lastTranscription, setLastTranscription] = useState<Transcription | null>(null);
 
   useEffect(() => { registerSpeakingCallback(setIsSpeaking); }, []);
   useEffect(() => { chatEndRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [chatHistory]);
@@ -26,6 +31,7 @@ export function useChat(profile: UserProfile, language: Language) {
   const sendMessage = async (overrideText?: string) => {
     const text = overrideText || inputText;
     if (!text.trim()) return;
+    if (!overrideText) setLastTranscription(null); // typed, not spoken
     stopSpeaking();
     setChatHistory(prev => [...prev, { role: 'user', text }]);
     setInputText('');
@@ -38,29 +44,80 @@ export function useChat(profile: UserProfile, language: Language) {
     else speak(reply, language);
   };
 
-  const toggleRecording = () => {
-    if (isRecording) {
-      stopRecordingRef.current?.();
-      setIsRecording(false);
+  const sendTranscript = (transcript: string) => {
+    setIsRecording(false);
+    setInputText(transcript);
+    setTimeout(() => sendMessage(transcript), 300);
+  };
+
+  const startBrowserRecognition = () => {
+    const stop = initSpeechRecognition(language, sendTranscript, () => setIsRecording(false));
+    if (stop) {
+      stopRecordingRef.current = stop;
+      setIsRecording(true);
     } else {
-      const stop = initSpeechRecognition(
-        language,
-        (transcript) => {
-          setIsRecording(false);
-          setInputText(transcript);
-          setTimeout(() => sendMessage(transcript), 300);
-        },
-        () => setIsRecording(false)
+      setIsRecording(false);
+      speak(
+        language === 'hi' ? 'यह ब्राउज़र वॉइस का समर्थन नहीं करता।' : 'Voice not supported in this browser.',
+        language
       );
-      if (stop) {
-        stopRecordingRef.current = stop;
-        setIsRecording(true);
+    }
+  };
+
+  const toggleRecording = async () => {
+    if (isRecording || startingRef.current) {
+      // Second click: transcribe what was said so far (or stop the browser recogniser).
+      startingRef.current = false;
+      const flow = flowRecordingRef.current;
+      flowRecordingRef.current = null;
+      if (flow) flow.stop();
+      else stopRecordingRef.current?.();
+      if (!flow) setIsRecording(false);
+      return;
+    }
+
+    stopSpeaking(); // don't record the assistant's own voice
+    setIsRecording(true);
+    startingRef.current = true;
+    const useFlow = await isFlowAvailable();
+    if (!startingRef.current) {
+      setIsRecording(false);
+      return; // clicked again while checking
+    }
+    if (!useFlow) {
+      startingRef.current = false;
+      startBrowserRecognition();
+      return;
+    }
+
+    try {
+      const recording = await startFlowRecording(language, chatHistory, {
+        onResult: (t) => {
+          flowRecordingRef.current = null;
+          setLastTranscription(t);
+          sendTranscript(t.text);
+        },
+        onError: (err) => {
+          flowRecordingRef.current = null;
+          console.warn('[STT] Wispr Flow failed, using browser speech recognition:', err);
+          startBrowserRecognition();
+        },
+        onNoSpeech: () => {
+          flowRecordingRef.current = null;
+          setIsRecording(false);
+        },
+      });
+      if (!startingRef.current) {
+        recording.cancel(); // clicked again while the mic was opening
+        setIsRecording(false);
       } else {
-        speak(
-          language === 'hi' ? 'यह ब्राउज़र वॉइस का समर्थन नहीं करता।' : 'Voice not supported in this browser.',
-          language
-        );
+        flowRecordingRef.current = recording;
       }
+    } catch (err) {
+      console.warn('[STT] Microphone unavailable for Wispr Flow, using browser speech recognition:', err);
+      startBrowserRecognition();
+    } finally {
+      startingRef.current = false;
     }
   };
 
@@ -76,6 +133,7 @@ export function useChat(profile: UserProfile, language: Language) {
     isSpeaking,
     isThinking,
     isRecording,
+    lastTranscription,
     chatEndRef,
     sendMessage,
     toggleRecording,

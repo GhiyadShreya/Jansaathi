@@ -315,6 +315,16 @@ ollama serve
 
 Used only if Groq is not configured or fails. Set `OLLAMA_BASE_URL` / `OLLAMA_MODEL` in `backend/.env` if they differ from the defaults.
 
+With Docker: `docker compose --profile ollama up`, then once `docker compose exec ollama ollama pull llama3.2`.
+
+<br/>
+
+### 🎙️ Optional — Wispr Flow speech-to-text
+
+Set `FLOW_API_KEY` in `backend/.env` (key from platform.wisprflow.ai). The mic then records and
+transcribes through Wispr Flow via the backend (`POST /api/stt`); without a key, or if Flow fails,
+the browser's own speech recognition is used.
+
 <br/>
 
 ### 🔔 Optional — Notification Engine

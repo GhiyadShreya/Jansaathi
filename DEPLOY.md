@@ -18,6 +18,8 @@ Environment variables (copy names from `backend/.env.example`):
 - `GROQ_MODEL=openai/gpt-oss-120b` (also the code default). Groq retires models; if chat starts
   failing with a 404, pick a current one from `https://api.groq.com/openai/v1/models`.
 - `SPEAKATOO_*`: all of them, same as your local `backend/.env`.
+- `FLOW_API_KEY` (optional): Wispr Flow speech-to-text, key from platform.wisprflow.ai.
+  Without it the browser's own speech recognition is used.
 - `ALLOWED_ORIGINS=https://<your-frontend>.vercel.app`
 - `DATA_DIR=/var/data`
 

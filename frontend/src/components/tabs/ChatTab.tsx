@@ -22,6 +22,13 @@ const AI_DISCLAIMER: Record<Language, string> = {
   gu: 'સાથી એક AI છે અને યોજનાઓના નામ, રકમ કે પાત્રતામાં ભૂલ કરી શકે છે. અરજી કરતા પહેલા સત્તાવાર વેબસાઇટ પર જરૂર ખાતરી કરો:',
 };
 
+const TRANSCRIBED_BY: Record<Language, string> = {
+  en: 'Transcribed by Wispr Flow',
+  hi: 'Wispr Flow द्वारा लिखा गया',
+  gu: 'Wispr Flow દ્વારા લખાયું',
+  pa: 'Wispr Flow ਵੱਲੋਂ ਲਿਖਿਆ ਗਿਆ',
+};
+
 export const ChatTab: React.FC<ChatTabProps> =({ language, profile, chat }) => (
   <motion.div
     initial={{ opacity: 0, scale: 0.98 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0 }}
@@ -180,6 +187,11 @@ export const ChatTab: React.FC<ChatTabProps> =({ language, profile, chat }) => (
           </button>
         </div>
       </div>
+      {chat.lastTranscription && (
+        <p className="max-w-3xl mx-auto mt-2 px-2 text-[11px] font-semibold text-center" style={{ color: '#7C3AED' }}>
+          {TRANSCRIBED_BY[language] ?? TRANSCRIBED_BY.en} · {chat.lastTranscription.ms} ms
+        </p>
+      )}
       <p className="max-w-3xl mx-auto mt-2 px-2 text-[11px] leading-snug text-center" style={{ color: '#9CA3AF' }}>
         {AI_DISCLAIMER[language] ?? AI_DISCLAIMER.en}{' '}
         <a href="https://www.myscheme.gov.in" target="_blank" rel="noopener noreferrer" className="underline font-semibold" style={{ color: '#C2410C' }}>

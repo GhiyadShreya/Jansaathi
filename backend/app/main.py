@@ -16,7 +16,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 import uvicorn 
-from app.api import chat, schemes, notifications, profile, health, verify, tts
+from app.api import chat, schemes, notifications, profile, health, verify, tts, stt
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
@@ -57,6 +57,7 @@ app.include_router(verify.router,         prefix="/api/verify",       tags=["Ver
 app.include_router(notifications.router,  prefix="/api/notifications", tags=["Notifications"])
 app.include_router(profile.router,        prefix="/api/profile",      tags=["Profile"])
 app.include_router(tts.router,            prefix="/api",              tags=["TTS"])
+app.include_router(stt.router,            prefix="/api",              tags=["STT"])
 
 
 @app.get("/")
