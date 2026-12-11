@@ -116,7 +116,8 @@ async function fetchVisemes(path: string, init?: RequestInit): Promise<VisemeTra
   try {
     const res = await fetch(`${API_BASE}${path}`, { ...init, signal: ctrl.signal });
     if (!res.ok) {
-      if (res.status === 503 && (await res.text()).includes('not installed')) rhubarbMissing = true;
+      // "Rhubarb … not installed" or "No decoder installed …": won't change this session.
+      if (res.status === 503 && (await res.text()).includes('installed')) rhubarbMissing = true;
       return null;
     }
     const track = await res.json();

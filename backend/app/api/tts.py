@@ -74,6 +74,7 @@ _cache_lock = asyncio.Lock()
 # viseme endpoints answer 503 and the frontend builds mouth shapes from the audio itself.
 RHUBARB_PATH = os.getenv("RHUBARB_PATH") or shutil.which("rhubarb") or "/opt/rhubarb/rhubarb"
 FFMPEG_PATH = os.getenv("FFMPEG_PATH") or shutil.which("ffmpeg")
+MPG123_PATH = os.getenv("MPG123_PATH") or shutil.which("mpg123")  # small MP3 decoder
 RHUBARB_TIMEOUT = float(os.getenv("RHUBARB_TIMEOUT", "20"))
 # Rhubarb mouth shapes -> TalkingHead visemes. X (rest) is skipped.
 RHUBARB_TO_VISEME = {"A": "PP", "B": "kk", "C": "I", "D": "aa", "E": "O", "F": "U", "G": "FF", "H": "TH"}
@@ -410,13 +411,18 @@ async def _compute_visemes(audio_path: Path) -> dict[str, list]:
         async with _rhubarb_slots:
             with tempfile.TemporaryDirectory() as tmp:
                 source = audio_path
-                if FFMPEG_PATH:
-                    # 16 kHz mono 16-bit PCM: what Rhubarb reads best, whatever Speakatoo sent.
+                suffix = audio_path.suffix.lower()
+                if suffix in (".wav", ".ogg"):
+                    pass  # Rhubarb reads these directly
+                elif suffix == ".mp3" and MPG123_PATH:
+                    source = Path(tmp) / "speech.wav"
+                    await _run([MPG123_PATH, "-q", "-m", "-w", str(source), str(audio_path)], RHUBARB_TIMEOUT)
+                elif FFMPEG_PATH:
                     source = Path(tmp) / "speech.wav"
                     await _run([FFMPEG_PATH, "-v", "error", "-y", "-i", str(audio_path),
                                 "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(source)], RHUBARB_TIMEOUT)
-                elif audio_path.suffix.lower() not in (".wav", ".ogg"):
-                    raise HTTPException(status_code=503, detail="ffmpeg is needed to read this audio format.")
+                else:
+                    raise HTTPException(status_code=503, detail=f"No decoder installed for {suffix} audio.")
                 raw = await _run([RHUBARB_PATH, "-r", "phonetic", "-f", "json", "-q", str(source)], RHUBARB_TIMEOUT)
         track = _cues_to_track(json.loads(raw).get("mouthCues", []))
         out_path.write_text(json.dumps(track), encoding="utf-8")
