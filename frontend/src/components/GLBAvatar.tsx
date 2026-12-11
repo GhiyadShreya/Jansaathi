@@ -10,8 +10,11 @@ import { UserRound } from 'lucide-react';
 import { useLowDataMode } from '../utils/lowData';
 import type { AvatarSpeakOptions } from '../services/tts';
 
-/** Textures resized to 1024 px and converted to WebP (9.2 MB → 3.3 MB). The original avatar.glb is kept as the source. */
-export const AVATAR_GLB_URL = '/avatar.min.glb';
+/**
+ * avatar.glb (the source) with textures resized to 1024 px WebP and the outfit repainted
+ * as a kurti, churidar and juttis (tools/avatar/). 9.2 MB → 3.2 MB.
+ */
+export const AVATAR_GLB_URL = '/avatar-saathi.glb';
 
 // ---------------------------------------------------------------------------
 // Types
