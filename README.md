@@ -49,7 +49,7 @@
 | Feature | Description |
 |---|---|
 |  **Voice Input** | Speech-to-text via the browser's Web Speech API |
-|  **Voice Output** | Natural Indian-language voices via Speakatoo TTS (cached on the server), with browser speech as a fallback |
+|  **Voice Output** | Natural Indian-language voices via ElevenLabs TTS (cached on the server), with browser speech as a fallback |
 |  **4-Language Support** | Hindi, English, Gujarati, and Punjabi across UI, chat, and voice |
 |  **3D Avatar (Saathi)** | GLB avatar with lip-sync, rendered with Three.js via TalkingHead |
 |  **AI Chat** | Scheme questions answered by Groq LLM; Ollama can be used as a local fallback |
@@ -96,7 +96,7 @@ flowchart TD
     subgraph External [External AI & Voice Services]
         F[Groq LLM: gpt-oss-120b]
         F2[Ollama: optional local fallback]
-        T[Speakatoo TTS]
+        T[ElevenLabs TTS]
     end
 
     subgraph Workers [Run Separately]
@@ -142,7 +142,7 @@ flowchart TD
 
     K --> L{Output Format}
     L -->|Text| M[👤 Avatar Displays Response]
-    L -->|Audio| N[🔊 Speakatoo Voice Output]
+    L -->|Audio| N[🔊 ElevenLabs Voice Output]
 
     M --> O([📋 User Reviews Schemes])
     N --> O
@@ -192,9 +192,11 @@ flowchart TD
 |---|---|---|
 | Groq — `openai/gpt-oss-120b` | ✅ Current | LLM for chat, scheme matching, document checks |
 | Ollama — Llama 3.2 | ✅ Optional | Local fallback when Groq is unavailable |
-| Speakatoo | ✅ Current | Indian-language text-to-speech |
-| Web Speech API | ✅ Current | Voice input; fallback voice output |
-| Wispr Flow | 🚧 Planned | Speech-to-text for voice input, instead of Speakatoo (see *Voice with Wispr Flow* below) |
+| ElevenLabs (`eleven_v3`) | ✅ Current | Text-to-speech in Hindi, English, Gujarati and Punjabi |
+| Speakatoo | ✅ Optional | Alternative text-to-speech (`TTS_PROVIDER=speakatoo`) |
+| Wispr Flow | ✅ Optional | Speech-to-text for voice input (see *Voice pipeline* below) |
+| Web Speech API | ✅ Current | Fallback voice input and output |
+| Rhubarb Lip Sync | ✅ Optional | Mouth shapes for the avatar from the TTS audio |
 | Bhashini TTS | 🚧 Planned | Production Indic TTS |
 | Airavata + IndicTrans | 🚧 Planned | Indic language translation |
 | vLLM | 🚧 Planned | Scalable inference |
@@ -248,7 +250,7 @@ docker compose up
 - voice output uses the browser's built-in speech
 - OCR document detection works fully, since Tesseract is in the image
 
-To turn on the AI and the Speakatoo voices, copy the example file, fill in your own keys, and rebuild:
+To turn on the AI and the ElevenLabs voices, copy the example file, fill in your own keys, and rebuild:
 
 ```bash
 cp backend/.env.example backend/.env   # every variable is listed there with a placeholder
@@ -274,7 +276,7 @@ docker compose up --build
   - macOS: `brew install tesseract`
   - Windows: [installer](https://github.com/UB-Mannheim/tesseract/wiki)
 - A **Groq API key** ([console.groq.com](https://console.groq.com/))
-- **Speakatoo** credentials for voice output (optional; the browser voice is used without them)
+- **ElevenLabs** API key and voice ID for voice output (optional; the browser voice is used without them)
 
 <br/>
 
@@ -282,7 +284,7 @@ docker compose up --build
 
 ```bash
 cd backend
-cp .env.example .env        # then fill in GROQ_API_KEY and SPEAKATOO_* values
+cp .env.example .env        # then fill in GROQ_API_KEY, ELEVENLABS_API_KEY and ELEVENLABS_VOICE_ID
 python -m venv .venv
 source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
@@ -336,31 +338,20 @@ python worker.py
 
 ---
 
-## 🎙️ Voice with Wispr Flow (instead of Speakatoo)
+## 🎙️ Voice pipeline
 
-> 🚧 **Status: planned.** The code still uses Speakatoo and the Web Speech API today, as described above.
-
-JanSaathi is a **voice-first** product: the main task is done by speaking. We plan to build the voice layer on **[Wispr Flow](https://wisprflow.ai/)** instead of Speakatoo.
-
-**Why Wispr Flow**
-
-- **Voice input is the core of the product.** Speakatoo only speaks replies aloud (text-to-speech). Wispr Flow turns what the user *says* into text, which is the step that decides whether the conversation works at all.
-- **Cleaner transcripts.** Wispr Flow's speech-to-text removes filler words and applies auto-edits, so the LLM gets a clean question instead of raw speech with *"umm"* and restarts.
-- **Many languages.** The Wispr Flow API supports 100+ languages, which fits our plan to grow beyond Hindi, English, Gujarati and Punjabi.
-- **Consistent across devices.** Today voice input relies on the browser's Web Speech API, whose quality depends on the browser (see *Limitations*). One server-side API gives every user the same quality.
-- **One less paid voice vendor.** Speakatoo needs an account, voice IDs for each language and a server-side audio cache.
-
-**How it will fit in**
-
-| Step | Today | With Wispr Flow |
+| Step | Service | Without its key |
 |---|---|---|
-| User speaks → text | Browser Web Speech API | Wispr Flow API (WebSocket for live dictation, REST for short clips) |
-| Text → AI reply | Groq LLM + Reply Guard | *unchanged* |
-| Reply → speech | Speakatoo TTS (cached) | Browser speech synthesis, with Speakatoo kept only as an optional upgrade |
+| User speaks → text | **[Wispr Flow](https://wisprflow.ai/)** via `POST /api/stt` (`FLOW_API_KEY`) | Browser Web Speech API |
+| Text → AI reply | Groq LLM + Reply Guard, as 1–3 segments each with an avatar mood | Rule-based scheme matches; chat says the key is missing |
+| Reply → speech | **ElevenLabs** via `POST /api/tts` (`ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID`), cached on disk | Browser speech synthesis |
+| Speech → avatar lips | Rhubarb Lip Sync (installed in the Docker image) | Mouth shapes built from the audio in the browser |
 
-- The Wispr Flow API key will stay **on the backend only**. The browser streams microphone audio to a FastAPI endpoint, which calls Wispr Flow and returns the text, so the key never reaches public JavaScript.
-- The key will be added to `backend/.env.example` as a placeholder. Like every other key, the app still starts without it and falls back to the browser's speech recognition.
-- API reference: [api-docs.wisprflow.ai](https://api-docs.wisprflow.ai/)
+- All keys stay **on the backend only**; the browser talks to FastAPI, never to the vendors.
+- ElevenLabs uses `eleven_v3` by default, which covers all four languages
+  (`eleven_multilingual_v2` and `eleven_flash_v2_5` have no Gujarati). One voice speaks every
+  language; `ELEVENLABS_VOICE_ID_HI` / `_GU` / `_PA` / `_EN` override it per language.
+- API references: [api-docs.wisprflow.ai](https://api-docs.wisprflow.ai/), [elevenlabs.io/docs](https://elevenlabs.io/docs/api-reference/text-to-speech/convert)
 
 ---
 

@@ -17,7 +17,9 @@ Environment variables (copy names from `backend/.env.example`):
 - `GROQ_API_KEY`: **required in production**. Ollama is only a fallback and won't exist on the host.
 - `GROQ_MODEL=openai/gpt-oss-120b` (also the code default). Groq retires models; if chat starts
   failing with a 404, pick a current one from `https://api.groq.com/openai/v1/models`.
-- `SPEAKATOO_*`: all of them, same as your local `backend/.env`.
+- `ELEVENLABS_API_KEY` and `ELEVENLABS_VOICE_ID`: voice output (optional; the browser voice is used
+  without them). Optional: `ELEVENLABS_VOICE_ID_HI/_GU/_PA/_EN`, `ELEVENLABS_MODEL_ID` (default `eleven_v3`).
+- `SPEAKATOO_*`: only if you use Speakatoo instead (`TTS_PROVIDER=speakatoo`).
 - `FLOW_API_KEY` (optional): Wispr Flow speech-to-text, key from platform.wisprflow.ai.
   Without it the browser's own speech recognition is used.
 - `ALLOWED_ORIGINS=https://<your-frontend>.vercel.app`

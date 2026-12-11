@@ -8,7 +8,7 @@
 # No .env file or API keys are needed to start. Without keys the app still
 # opens and works; AI chat replies with a "key not set" message and voice
 # output falls back to the browser's built-in speech.
-# To enable AI and Speakatoo voices: cp backend/.env.example backend/.env
+# To enable AI and ElevenLabs voices: cp backend/.env.example backend/.env
 # and fill in the values, then run `docker compose up --build`.
 #
 # Offline AI backup (optional, for when venue wifi fails):
