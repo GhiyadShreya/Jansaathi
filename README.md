@@ -51,7 +51,7 @@
 |  **Voice Input** | Speech-to-text via the browser's Web Speech API |
 |  **Voice Output** | Natural Indian-language voices via ElevenLabs TTS (cached on the server), with browser speech as a fallback |
 |  **4-Language Support** | Hindi, English, Gujarati, and Punjabi across UI, chat, and voice |
-|  **3D Avatar (Saathi)** | GLB avatar with lip-sync, rendered with Three.js via TalkingHead |
+|  **3D Avatar (Saathi)** | GLB avatar rendered with React Three Fiber; lip-sync follows the playing audio's clock using Rhubarb mouth cues |
 |  **AI Chat** | Scheme questions answered by Groq LLM; Ollama can be used as a local fallback |
 |  **Scheme Personalization** | AI-matched schemes based on age, income, category, occupation, and state |
 |  **Answer Safeguards** | Official scheme names and links; figures not in the verified reference are removed automatically; in-app disclaimer |
@@ -168,7 +168,7 @@ flowchart TD
 | React 19 + TypeScript | UI framework |
 | Vite | Build tool and dev server |
 | Tailwind CSS + Motion | Styling and animation |
-| Three.js + TalkingHead | 3D GLB avatar with lip-sync |
+| Three.js + React Three Fiber | 3D GLB avatar with lip-sync, expressions and idle motion |
 | react-markdown + remark-gfm | Formatted chat replies |
 | Web Speech API | Voice input (and fallback voice output) |
 
@@ -372,7 +372,7 @@ Jansaathi/
 │   │   │   ├── tabs/                  # Dashboard, Chat, Profile, Verify tabs
 │   │   │   ├── ui/                    # Shared UI (ChatMarkdown, buttons, ...)
 │   │   │   ├── layout/                # App layout
-│   │   │   ├── GLBAvatar.tsx          # 3D talking avatar (TalkingHead)
+│   │   │   ├── GLBAvatar.tsx          # Avatar wrapper (low-data mode, lazy-loads AvatarCanvas.tsx)
 │   │   │   ├── AuthScreen.tsx         # Mobile-number login
 │   │   │   ├── LanguageSelect.tsx     # 4-language picker
 │   │   │   ├── ProfileForm.tsx        # Multilingual profile form

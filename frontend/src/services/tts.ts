@@ -1,6 +1,7 @@
 import { Language } from '../types';
 import { API_ORIGIN } from '../config/api';
 import type { VisemeTrack } from '../utils/visemes';
+import { getAudioContext, resumeAudio } from '../utils/audioContext';
 
 const TTS_LANG_MAP: Record<Language, string> = {
   en: 'en-IN',
@@ -45,7 +46,7 @@ let lastSegments: SpeechSegment[] | null = null;
 // Bumped by stopSpeaking(): async steps of an older request check it and give up.
 let speechGeneration = 0;
 
-/** Avatar moods the AI can pick per segment (TalkingHead 1.1 names). */
+/** Avatar moods the AI can pick per segment. */
 export type SpeechMood = 'neutral' | 'happy' | 'sad';
 export interface SpeechSegment {
   text: string;
@@ -64,7 +65,7 @@ interface PlayExtras {
 }
 
 export async function resumeAudioContext(): Promise<void> {
-  return Promise.resolve();
+  return resumeAudio();
 }
 
 export function registerSpeakingCallback(cb: (val: boolean) => void) {
@@ -79,7 +80,6 @@ type AvatarSpeaker = {
 };
 
 const avatarSpeakers: AvatarSpeaker[] = [];
-let decodeCtx: AudioContext | null = null;
 
 function visibleArea(el: HTMLElement | null | undefined): number {
   if (!el || !el.isConnected) return 0;
@@ -160,10 +160,9 @@ async function playThroughAvatar(
   const candidates = avatarCandidates();
   if (candidates.length === 0) return false;
   try {
-    decodeCtx ??= new AudioContext();
-    // Decode and fetch Rhubarb visemes at the same time.
+    // Decode (on the context the avatar plays and lip-syncs on) and fetch Rhubarb visemes at the same time.
     const [buf, track] = await Promise.all([
-      blob.arrayBuffer().then((data) => decodeCtx!.decodeAudioData(data)),
+      blob.arrayBuffer().then((data) => getAudioContext().decodeAudioData(data)),
       extras.visemes ? extras.visemes() : Promise.resolve(null),
     ]);
     if (isCancelled || gen !== speechGeneration) return true;

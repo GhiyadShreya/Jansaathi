@@ -44,7 +44,7 @@ export const Avatar: React.FC<AvatarProps> = ({
     () => boxRef.current,
   ), []);
 
-  // GLBAvatar mood passthrough (TalkingHead mood names)
+  // GLBAvatar mood passthrough
   const glbMood =
     mood === 'thinking'  ? 'thinking'  :
     mood === 'listening' ? 'listening' :

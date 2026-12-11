@@ -1,10 +1,9 @@
 /**
  * visemes.ts
- * Builds a TalkingHead viseme timeline directly from TTS audio.
- *
- * TalkingHead 1.1 can only derive visemes from text for fi/en/lt, so Hindi,
- * Gujarati and Punjabi text produced no mouth movement. This works from the
- * audio instead (loudness + zero-crossing rate), so it is language-independent.
+ * Builds a viseme (mouth shape) timeline directly from TTS audio: the fallback when
+ * the backend's Rhubarb data isn't available or doesn't arrive in time.
+ * It works from the audio (loudness + zero-crossing rate), so it is
+ * language-independent: Hindi, Gujarati and Punjabi work the same as English.
  */
 
 export interface VisemeTrack {
