@@ -15,6 +15,31 @@ export interface VisemeTrack {
 
 const FRAME_MS = 50;
 const MAX_SEGMENT_MS = 220;
+// Shorter shapes read as twitching, especially in the small head-only view.
+const MIN_SPEECH_FRAMES = 3; // 150 ms
+const MIN_SILENCE_FRAMES = 2; // 100 ms
+
+/** Removes one-frame blips, then folds runs that are too short into the run before them. */
+export function smoothFrames(raw: string[]): string[] {
+  const despiked = raw.map((v, i) => {
+    const prev = raw[i - 1];
+    return prev !== undefined && prev === raw[i + 1] && prev !== v ? prev : v;
+  });
+  const runs: { v: string; n: number }[] = [];
+  for (const v of despiked) {
+    const last = runs[runs.length - 1];
+    if (last && last.v === v) last.n++;
+    else runs.push({ v, n: 1 });
+  }
+  const merged: { v: string; n: number }[] = [];
+  for (const run of runs) {
+    const last = merged[merged.length - 1];
+    const min = run.v === 'sil' ? MIN_SILENCE_FRAMES : MIN_SPEECH_FRAMES;
+    if (last && (run.n < min || last.v === run.v)) last.n += run.n;
+    else merged.push({ ...run });
+  }
+  return merged.flatMap(r => Array<string>(r.n).fill(r.v));
+}
 
 export function mixToMono(channels: Float32Array[]): Float32Array {
   if (channels.length === 1) return channels[0];
@@ -49,7 +74,7 @@ export function buildVisemesFromSamples(samples: Float32Array, sampleRate: numbe
   const sorted = [...rms].sort((a, b) => a - b);
   const ref = sorted[Math.floor(sorted.length * 0.9)] || 1e-6;
 
-  const raw: string[] = rms.map((r, i) => {
+  const raw: string[] = smoothFrames(rms.map((r, i) => {
     const level = r / ref;
     if (level < 0.15) return 'sil';
     const z = zcr[i];
@@ -57,30 +82,35 @@ export function buildVisemesFromSamples(samples: Float32Array, sampleRate: numbe
     if (z < 0.05) return level > 0.6 ? 'O' : 'U';
     if (z < 0.1) return level > 0.55 ? 'aa' : 'E';
     return 'I';
-  });
+  }));
 
   const track: VisemeTrack = { visemes: [], vtimes: [], vdurations: [] };
   let i = 0;
   let prevWasSilence = true;
   while (i < raw.length) {
-    let j = i;
-    while (j + 1 < raw.length && raw[j + 1] === raw[i] && (j + 1 - i + 1) * FRAME_MS <= MAX_SEGMENT_MS) j++;
+    let end = i;
+    while (end + 1 < raw.length && raw[end + 1] === raw[i]) end++;
     const v = raw[i];
-    const t = i * FRAME_MS;
-    const d = (j - i + 1) * FRAME_MS;
+    const frames = end - i + 1;
     if (v !== 'sil') {
+      const t0 = i * FRAME_MS;
       // Brief lip closure when speech starts after a pause looks more natural.
-      if (prevWasSilence && t >= 40) {
+      if (prevWasSilence && t0 >= 40) {
         track.visemes.push('PP');
-        track.vtimes.push(t - 40);
+        track.vtimes.push(t0 - 40);
         track.vdurations.push(40);
       }
-      track.visemes.push(v);
-      track.vtimes.push(t);
-      track.vdurations.push(d);
+      // Long runs are re-triggered in even pieces of at most MAX_SEGMENT_MS.
+      const pieces = Math.ceil((frames * FRAME_MS) / MAX_SEGMENT_MS);
+      const pieceMs = (frames * FRAME_MS) / pieces;
+      for (let p = 0; p < pieces; p++) {
+        track.visemes.push(v);
+        track.vtimes.push(Math.round(t0 + p * pieceMs));
+        track.vdurations.push(Math.round(pieceMs));
+      }
     }
     prevWasSilence = v === 'sil';
-    i = j + 1;
+    i = end + 1;
   }
   return track;
 }

@@ -34,11 +34,14 @@ export const Avatar: React.FC<AvatarProps> = ({
                     { width: 260, height: 260 };
 
   const avatarRef = useRef<GLBAvatarHandle>(null);
+  const boxRef = useRef<HTMLDivElement>(null);
 
-  // Route chat TTS audio through this avatar so it lip-syncs.
+  // Route TTS audio through this avatar so it lip-syncs. When several are on screen
+  // (sidebar + chat header), tts.ts picks the largest visible one.
   useEffect(() => registerAudioBufferCallback(
     (buf, text, lang, opts) => avatarRef.current?.speakAudio(buf, text, lang, opts) ?? false,
     () => avatarRef.current?.stopSpeech(),
+    () => boxRef.current,
   ), []);
 
   // GLBAvatar mood passthrough (TalkingHead mood names)
@@ -52,6 +55,7 @@ export const Avatar: React.FC<AvatarProps> = ({
 
   return (
     <div
+      ref={boxRef}
       className="relative mx-auto"
       style={{ width: containerSize.width, height: containerSize.height }}
     >

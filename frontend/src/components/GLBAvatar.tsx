@@ -83,6 +83,36 @@ function toTalkingHeadMood(mood: AvatarMood): string {
   return 'neutral';
 }
 
+/**
+ * TalkingHead's setMood() restarts every idle animation (head, eyes, breathing, pose)
+ * even for the same mood, which looks like a twitch: only call it on a real change.
+ */
+function applyMood(head: any, mood: string) {
+  if (!head || typeof head.setMood !== 'function' || head.moodName === mood) return;
+  head.setMood(mood);
+}
+
+/**
+ * Speech is played in short chunks, and TalkingHead snaps the head to the camera and
+ * picks a random arm pose at the start of every clip. Limit both so a reply of many
+ * chunks moves calmly.
+ */
+function calmBetweenClips(head: any) {
+  const throttle = (name: string, gapMs: number) => {
+    const original = head[name]?.bind(head);
+    if (!original) return;
+    let last = -Infinity;
+    head[name] = (...args: unknown[]) => {
+      const now = performance.now();
+      if (now - last < gapMs) return;
+      last = now;
+      return original(...args);
+    };
+  };
+  throttle('speakWithHands', 6000);
+  throttle('lookAtCamera', 4000);
+}
+
 function buildSpeechCue(text: string, durationMs: number) {
   const compact = text.replace(/\s+/g, ' ').trim();
   return {
@@ -136,7 +166,7 @@ const GLBAvatarInner = forwardRef<GLBAvatarHandle, GLBAvatarProps>(({
       window.clearTimeout(moodTimerRef.current);
       moodTimerRef.current = null;
     }
-    try { headRef.current?.setMood?.(toTalkingHeadMood(moodRef.current)); } catch (_) {}
+    try { applyMood(headRef.current, toTalkingHeadMood(moodRef.current)); } catch (_) {}
   };
 
   const playSpeech = (audioBuffer: AudioBuffer, text: string, lang?: AvatarLanguage, opts?: AvatarSpeakOptions) => {
@@ -153,7 +183,7 @@ const GLBAvatarInner = forwardRef<GLBAvatarHandle, GLBAvatarProps>(({
       head.stopSpeaking?.();
       if (opts?.mood) {
         if (moodTimerRef.current !== null) window.clearTimeout(moodTimerRef.current);
-        head.setMood?.(opts.mood);
+        applyMood(head, opts.mood);
         moodTimerRef.current = window.setTimeout(restoreMood, durationMs + 300);
       }
       head.speakAudio({
@@ -257,6 +287,7 @@ const GLBAvatarInner = forwardRef<GLBAvatarHandle, GLBAvatarProps>(({
           lipsyncLang : normalizeLipSyncLanguage(languageRef.current),
         });
 
+        calmBetweenClips(head);
         headRef.current = head;
 
         try {
@@ -311,7 +342,7 @@ const GLBAvatarInner = forwardRef<GLBAvatarHandle, GLBAvatarProps>(({
     try {
       // A segment with its own mood is playing; restoreMood() applies this when it ends.
       if (moodTimerRef.current !== null) return;
-      if (typeof head.setMood === 'function') head.setMood(toTalkingHeadMood(mood));
+      applyMood(head, toTalkingHeadMood(mood));
     } catch (_) {}
   }, [mood, isLoading]);
 
@@ -326,9 +357,9 @@ const GLBAvatarInner = forwardRef<GLBAvatarHandle, GLBAvatarProps>(({
     prevGesture.current = gesture;
     try {
       // Gestures just trigger an animation/mood — no TTS needed
-      if (gesture === 'namaste')   head.setMood?.('happy');
-      else if (gesture === 'wave') head.setMood?.('happy');
-      else if (gesture === 'nod')  head.setMood?.('neutral');
+      if (gesture === 'namaste')   applyMood(head, 'happy');
+      else if (gesture === 'wave') applyMood(head, 'happy');
+      else if (gesture === 'nod')  applyMood(head, 'neutral');
     } catch (_) {}
   }, [gesture, isLoading]);
 

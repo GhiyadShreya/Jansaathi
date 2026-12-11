@@ -74,17 +74,41 @@ export function registerSpeakingCallback(cb: (val: boolean) => void) {
 type AvatarSpeaker = {
   speak: (buf: AudioBuffer, text: string, lang: Language, opts?: AvatarSpeakOptions) => boolean | void;
   stop?: () => void;
+  /** The avatar's box on the page, used to pick the most visible avatar. */
+  element?: () => HTMLElement | null;
 };
 
-// Most recently mounted avatar wins; unmounting restores the previous one.
 const avatarSpeakers: AvatarSpeaker[] = [];
 let decodeCtx: AudioContext | null = null;
+
+function visibleArea(el: HTMLElement | null | undefined): number {
+  if (!el || !el.isConnected) return 0;
+  const r = el.getBoundingClientRect(); // 0×0 when hidden (e.g. the sidebar on phones)
+  return r.width * r.height;
+}
+
+/**
+ * Avatars to try, best first: the largest visible one (e.g. the big sidebar avatar rather
+ * than the small chat-header one), then avatars that don't report a box, newest first.
+ * Hidden avatars are skipped.
+ */
+function avatarCandidates(): AvatarSpeaker[] {
+  const withBox = avatarSpeakers
+    .filter(a => a.element)
+    .map(a => ({ a, area: visibleArea(a.element!()) }))
+    .filter(x => x.area > 0)
+    .sort((x, y) => y.area - x.area)
+    .map(x => x.a);
+  const withoutBox = avatarSpeakers.filter(a => !a.element).reverse();
+  return [...withBox, ...withoutBox];
+}
 
 export function registerAudioBufferCallback(
   speak: AvatarSpeaker['speak'],
   stop?: () => void,
+  element?: () => HTMLElement | null,
 ) {
-  const entry: AvatarSpeaker = { speak, stop };
+  const entry: AvatarSpeaker = { speak, stop, element };
   avatarSpeakers.push(entry);
   return () => {
     const i = avatarSpeakers.indexOf(entry);
@@ -133,8 +157,8 @@ async function fetchVisemes(path: string, init?: RequestInit): Promise<VisemeTra
 async function playThroughAvatar(
   blob: Blob, text: string, lang: Language, onEnd: (() => void) | undefined, extras: PlayExtras, gen: number,
 ): Promise<boolean> {
-  const avatar = avatarSpeakers[avatarSpeakers.length - 1];
-  if (!avatar) return false;
+  const candidates = avatarCandidates();
+  if (candidates.length === 0) return false;
   try {
     decodeCtx ??= new AudioContext();
     // Decode and fetch Rhubarb visemes at the same time.
@@ -143,7 +167,8 @@ async function playThroughAvatar(
       extras.visemes ? extras.visemes() : Promise.resolve(null),
     ]);
     if (isCancelled || gen !== speechGeneration) return true;
-    if (avatar.speak(buf, text, lang, { track, mood: extras.mood }) === false) return false;
+    // The first avatar that is ready plays it; if none is (still loading), play plain audio.
+    if (!candidates.some(a => a.speak(buf, text, lang, { track, mood: extras.mood }) !== false)) return false;
     activeSpeechTimeout = window.setTimeout(() => {
       activeSpeechTimeout = null;
       finishSpeech(onEnd, extras.continues);
