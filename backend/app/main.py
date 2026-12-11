@@ -9,13 +9,26 @@ from pathlib import Path
 load_dotenv(Path(__file__).resolve().parents[2] / ".env")  # root .env
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")  # backend/.env
 
+import asyncio
 import os
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 import uvicorn 
 from app.api import chat, schemes, notifications, profile, health, verify, tts
 
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    # Prepare preset voice clips (and their lip-sync data) in the background;
+    # the server starts answering immediately.
+    task = asyncio.create_task(tts.preload_model())
+    yield
+    task.cancel()
+
+
 app = FastAPI(
+    lifespan=lifespan,
     title="JanSaathi AI Backend",
     description="Government scheme guidance and AI assistant for Indian citizens",
     version="1.0.0",

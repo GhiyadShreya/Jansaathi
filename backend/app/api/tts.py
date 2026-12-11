@@ -15,6 +15,8 @@ import base64
 import hashlib
 import json
 import os
+import shutil
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -66,6 +68,17 @@ PRESET_TEXTS: dict[str, dict[str, str]] = {
 }
 
 _cache_lock = asyncio.Lock()
+
+# --- Rhubarb Lip Sync (optional) -------------------------------------------------
+# Rhubarb's phonetic recognizer is language-independent. If the binary is missing the
+# viseme endpoints answer 503 and the frontend builds mouth shapes from the audio itself.
+RHUBARB_PATH = os.getenv("RHUBARB_PATH") or shutil.which("rhubarb") or "/opt/rhubarb/rhubarb"
+FFMPEG_PATH = os.getenv("FFMPEG_PATH") or shutil.which("ffmpeg")
+RHUBARB_TIMEOUT = float(os.getenv("RHUBARB_TIMEOUT", "20"))
+# Rhubarb mouth shapes -> TalkingHead visemes. X (rest) is skipped.
+RHUBARB_TO_VISEME = {"A": "PP", "B": "kk", "C": "I", "D": "aa", "E": "O", "F": "U", "G": "FF", "H": "TH"}
+_rhubarb_slots = asyncio.Semaphore(2)
+_viseme_locks: dict[str, asyncio.Lock] = {}
 
 
 class TTSRequest(BaseModel):
@@ -343,6 +356,100 @@ async def _cache_audio(
     return path
 
 
+def rhubarb_available() -> bool:
+    return os.path.isfile(RHUBARB_PATH) and os.access(RHUBARB_PATH, os.X_OK)
+
+
+async def _run(args: list[str], timeout: float) -> bytes:
+    proc = await asyncio.create_subprocess_exec(
+        *args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+    )
+    try:
+        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout)
+    except asyncio.TimeoutError:
+        proc.kill()
+        await proc.wait()
+        raise RuntimeError(f"{os.path.basename(args[0])} timed out after {timeout:.0f}s")
+    if proc.returncode != 0:
+        raise RuntimeError(f"{os.path.basename(args[0])} failed: {stderr.decode(errors='replace')[:300]}")
+    return stdout
+
+
+def _cues_to_track(cues: list[dict[str, Any]]) -> dict[str, list]:
+    track: dict[str, list] = {"visemes": [], "vtimes": [], "vdurations": []}
+    for cue in cues:
+        viseme = RHUBARB_TO_VISEME.get(str(cue.get("value")))
+        if not viseme:
+            continue
+        start = round(float(cue["start"]) * 1000)
+        end = round(float(cue["end"]) * 1000)
+        if end <= start:
+            continue
+        track["visemes"].append(viseme)
+        track["vtimes"].append(start)
+        track["vdurations"].append(end - start)
+    return track
+
+
+def _visemes_path(audio_path: Path) -> Path:
+    return audio_path.with_name(f"{audio_path.stem}.visemes.json")
+
+
+async def _compute_visemes(audio_path: Path) -> dict[str, list]:
+    """Runs ffmpeg + Rhubarb on a cached TTS file; the result is cached next to the audio."""
+    out_path = _visemes_path(audio_path)
+    if out_path.exists():
+        return json.loads(out_path.read_text(encoding="utf-8"))
+    if not rhubarb_available():
+        raise HTTPException(status_code=503, detail="Rhubarb Lip Sync is not installed.")
+
+    lock = _viseme_locks.setdefault(str(audio_path), asyncio.Lock())
+    async with lock:
+        if out_path.exists():
+            return json.loads(out_path.read_text(encoding="utf-8"))
+        async with _rhubarb_slots:
+            with tempfile.TemporaryDirectory() as tmp:
+                source = audio_path
+                if FFMPEG_PATH:
+                    # 16 kHz mono 16-bit PCM: what Rhubarb reads best, whatever Speakatoo sent.
+                    source = Path(tmp) / "speech.wav"
+                    await _run([FFMPEG_PATH, "-v", "error", "-y", "-i", str(audio_path),
+                                "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(source)], RHUBARB_TIMEOUT)
+                elif audio_path.suffix.lower() not in (".wav", ".ogg"):
+                    raise HTTPException(status_code=503, detail="ffmpeg is needed to read this audio format.")
+                raw = await _run([RHUBARB_PATH, "-r", "phonetic", "-f", "json", "-q", str(source)], RHUBARB_TIMEOUT)
+        track = _cues_to_track(json.loads(raw).get("mouthCues", []))
+        out_path.write_text(json.dumps(track), encoding="utf-8")
+        _viseme_locks.pop(str(audio_path), None)
+        return track
+
+
+async def _visemes_response(audio_path: Path) -> dict[str, list]:
+    try:
+        return await _compute_visemes(audio_path)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        print(f"[TTS] Viseme generation failed for {audio_path.name}: {exc}")
+        raise HTTPException(status_code=503, detail="Viseme generation failed.")
+
+
+def _warm_visemes(audio_path: Path) -> None:
+    """Start Rhubarb in the background so visemes are often ready before the browser asks."""
+    if rhubarb_available() and not _visemes_path(audio_path).exists():
+        task = asyncio.create_task(_compute_visemes(audio_path))
+        task.add_done_callback(lambda t: t.cancelled() or t.exception())
+
+
+def _preset_path(preset_key: str, lang: str) -> Path:
+    texts = PRESET_TEXTS.get(preset_key)
+    if not texts:
+        raise HTTPException(status_code=404, detail=f"Unknown preset '{preset_key}'.")
+    if lang not in texts:
+        raise HTTPException(status_code=400, detail=f"Preset '{preset_key}' is not available for '{lang}'.")
+    return _cache_path(preset_key, lang, texts[lang], f"{preset_key}:{lang}")
+
+
 async def _serve_preset(preset_key: str, lang: str) -> FileResponse:
     texts = PRESET_TEXTS.get(preset_key)
     if not texts:
@@ -387,20 +494,30 @@ async def preload_model() -> None:
     for preset_key, langs in PRESET_TEXTS.items():
         for lang, text in langs.items():
             try:
-                await _cache_audio(
+                path = await _cache_audio(
                     category=preset_key,
                     lang=lang,
                     text=text,
                     cache_key=f"{preset_key}:{lang}",
                 )
+                if rhubarb_available():
+                    await _compute_visemes(path)
             except Exception as exc:
                 print(f"[TTS] Could not preload {preset_key}/{lang}: {exc}")
-    print("[TTS] Speakatoo presets ready.")
+    print(f"[TTS] Speakatoo presets ready (lip-sync visemes: {'yes' if rhubarb_available() else 'no Rhubarb'}).")
 
 
 @router.get("/tts/preset/{preset_key}/{lang}")
 async def preset_audio(preset_key: str, lang: str):
     return await _serve_preset(preset_key, lang)
+
+
+@router.get("/tts/preset/{preset_key}/{lang}/visemes")
+async def preset_visemes(preset_key: str, lang: str):
+    path = _preset_path(preset_key, lang)
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="Audio not generated yet.")
+    return await _visemes_response(path)
 
 
 @router.get("/tts/welcome/{lang}")
@@ -431,4 +548,18 @@ async def synthesize(req: TTSRequest):
         print(f"[TTS] Speakatoo synthesis error: {exc}")
         raise HTTPException(status_code=503, detail=f"TTS unavailable: {str(exc)[:300]}")
 
+    _warm_visemes(path)
     return FileResponse(str(path), media_type=_cache_media_type(path))
+
+
+@router.post("/tts/visemes")
+async def synthesize_visemes(req: TTSRequest):
+    """Rhubarb mouth cues for audio already made by POST /api/tts (same request body)."""
+    text = req.text.strip()
+    _validate_lang(req.lang)
+    category = req.category.strip() or "generic"
+    _validate_category(category)
+    path = _cache_path(category, req.lang, text, req.cache_key)
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="Audio not generated yet.")
+    return await _visemes_response(path)
