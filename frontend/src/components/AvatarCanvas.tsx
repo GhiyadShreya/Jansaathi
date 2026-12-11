@@ -39,7 +39,9 @@ interface Speech {
 
 /** Idle + talking body animations (Mixamo clips on the Ready Player Me rig). */
 export const AVATAR_ANIMATIONS_URL = '/avatar-animations.glb';
-const TALKING_CLIPS = ['Talking_0', 'Talking_1', 'Talking_2'];
+// Only Talking_0: Talking_1 and Talking_2 swing the hands behind the back (measured: up to
+// 14 and 20 cm behind the chest), which looked strange. Variety comes from random start points.
+const TALKING_CLIPS = ['Talking_0'];
 
 // ---------------------------------------------------------------------------
 // Loading (one download each, a skinned clone per avatar on screen)
@@ -102,8 +104,8 @@ const VISEMES = ['sil', 'PP', 'FF', 'TH', 'DD', 'kk', 'CH', 'SS', 'nn', 'RR', 'a
  * and show all the teeth, which looks exaggerated in normal speech, so they stay partial.
  */
 const VISEME_WEIGHT: Record<string, number> = {
-  PP: 0.6, FF: 0.5, TH: 0.35, DD: 0.35, kk: 0.3, CH: 0.4, SS: 0.3, nn: 0.3, RR: 0.35,
-  aa: 0.5, E: 0.42, I: 0.38, O: 0.48, U: 0.45, sil: 0,
+  PP: 0.8, FF: 0.65, TH: 0.5, DD: 0.5, kk: 0.45, CH: 0.55, SS: 0.45, nn: 0.45, RR: 0.5,
+  aa: 0.75, E: 0.62, I: 0.55, O: 0.7, U: 0.62, sil: 0,
 };
 
 /** Morph-target weights per mood (smile/sad from the reference's tuned presets). Others relax to 0. */
@@ -338,6 +340,8 @@ class Body {
   private current = -1;
   private talking = false;
   private quietFor = 0;
+  /** 0–1: how much the talking gestures are held back (during namaste). */
+  suppress = 0;
 
   constructor(model: THREE.Object3D, clips: THREE.AnimationClip[]) {
     this.mixer = new THREE.AnimationMixer(model);
@@ -347,7 +351,7 @@ class Body {
       const clip = clips.find(c => c.name === name);
       if (!clip) continue;
       const a = this.mixer.clipAction(clip);
-      a.timeScale = 0.85;           // a bit slower: calmer gestures
+      a.timeScale = 0.8;            // a bit slower: relaxed, not hurried
       a.setEffectiveWeight(0).play();
       this.talks.push(a); this.weights.push(0);
     }
@@ -369,14 +373,14 @@ class Body {
     } else if (this.talking) {
       // Speech arrives in chunks with short gaps: only go back to Idle after a real pause.
       this.quietFor += dt;
-      if (this.quietFor > 0.9) this.talking = false;
+      if (this.quietFor > 0.35) this.talking = false;
     }
     // Talking gestures are mixed over the calm idle pose (weights always add up to 1).
-    const k = ease(0.03, dt);
+    // They ease in, and settle back to idle within about a second once she stops talking.
     let sum = 0;
     this.weights = this.weights.map((w, i) => {
-      const target = this.talking && i === this.current ? TALK_WEIGHT : 0;
-      const nw = w + (target - w) * k;
+      const target = this.talking && i === this.current ? TALK_WEIGHT * (1 - this.suppress) : 0;
+      const nw = w + (target - w) * ease(target > w ? 0.04 : 0.07, dt);
       this.talks[i].setEffectiveWeight(nw);
       sum += nw;
       return nw;
@@ -389,7 +393,116 @@ class Body {
 }
 
 /** How much of the Talking clips shows over Idle while speaking (the rest is the calm idle pose). */
-const TALK_WEIGHT = 0.75;
+const TALK_WEIGHT = 0.8;
+
+// ---------------------------------------------------------------------------
+// Namaste: palms joined in front of the chest (two-bone IK), blended over the animation
+// ---------------------------------------------------------------------------
+
+const NAMASTE_IN = 0.55, NAMASTE_HOLD = 1.8, NAMASTE_OUT = 0.7;
+const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3();
+const _qa = new THREE.Quaternion(), _qb = new THREE.Quaternion(), _qc = new THREE.Quaternion();
+
+/** Rotates `bone` (world space) so the direction to `childPos` points along `dir`. */
+function aimAt(bone: THREE.Object3D, childPos: THREE.Vector3, dir: THREE.Vector3) {
+  bone.updateWorldMatrix(true, false);
+  bone.getWorldPosition(_v1);
+  _qa.setFromUnitVectors(_v2.copy(childPos).sub(_v1).normalize(), _v3.copy(dir).normalize());
+  bone.getWorldQuaternion(_qb);
+  bone.parent!.getWorldQuaternion(_qc);
+  bone.quaternion.copy(_qc.invert().multiply(_qa.multiply(_qb)));
+  bone.updateWorldMatrix(false, true);
+}
+
+class Namaste {
+  private sides: {
+    arm: THREE.Object3D; fore: THREE.Object3D; hand: THREE.Object3D; finger: THREE.Object3D; thumb: THREE.Object3D;
+    sign: number; upper: number; lower: number;
+  }[] = [];
+  private spine: THREE.Object3D | undefined;
+  private t = -1;   // seconds since the gesture started; -1 = not active
+  private saved: THREE.Quaternion[] = [];
+
+  constructor(model: THREE.Object3D) {
+    model.updateWorldMatrix(true, true);
+    this.spine = model.getObjectByName('Spine2');
+    for (const side of ['Left', 'Right']) {
+      const g = (n: string) => model.getObjectByName(`${side}${n}`);
+      const arm = g('Arm'), fore = g('ForeArm'), hand = g('Hand'), finger = g('HandMiddle1'), thumb = g('HandThumb1');
+      if (!arm || !fore || !hand || !finger || !thumb) continue;
+      const wp = (o: THREE.Object3D) => o.getWorldPosition(new THREE.Vector3());
+      this.sides.push({
+        arm, fore, hand, finger, thumb, sign: Math.sign(wp(arm).x) || 1,
+        upper: wp(arm).distanceTo(wp(fore)), lower: wp(fore).distanceTo(wp(hand)),
+      });
+    }
+  }
+
+  start() { if (this.sides.length === 2 && this.spine) this.t = 0; }
+
+  /** Current blend weight (0–1), smooth in and out. */
+  private weight(): number {
+    const t = this.t;
+    if (t < 0) return 0;
+    const s = (x: number) => x * x * (3 - 2 * x);
+    if (t < NAMASTE_IN) return s(t / NAMASTE_IN);
+    if (t < NAMASTE_IN + NAMASTE_HOLD) return 1;
+    const out = (t - NAMASTE_IN - NAMASTE_HOLD) / NAMASTE_OUT;
+    return out >= 1 ? 0 : s(1 - out);
+  }
+
+  /** Call after the mixer: returns the weight, so talking gestures can step aside. */
+  update(dt: number): number {
+    if (this.t < 0) return 0;
+    this.t += dt;
+    const w = this.weight();
+    if (w <= 0) { this.t = -1; return 0; }
+    const spine = this.spine!;
+    spine.updateWorldMatrix(true, false);
+    const chest = spine.getWorldPosition(new THREE.Vector3());
+    // Where the palms meet: in front of the chest, a little below it (in the body's frame).
+    const bodyQ = spine.getWorldQuaternion(new THREE.Quaternion());
+    const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(bodyQ);
+    const up = new THREE.Vector3(0, 1, 0);
+    const side = new THREE.Vector3().crossVectors(up, fwd).normalize();
+    const meet = chest.clone().addScaledVector(fwd, 0.26).addScaledVector(up, -0.02);
+
+    for (const s of this.sides) {
+      const bones = [s.arm, s.fore, s.hand];
+      this.saved = bones.map(b => b.quaternion.clone());   // the animated pose
+      const shoulder = s.arm.getWorldPosition(new THREE.Vector3());
+      // Each wrist sits a little to its own side of the meeting point (palm thickness).
+      const wrist = meet.clone().addScaledVector(side, s.sign * 0.03).addScaledVector(up, -0.06);
+      // Two-bone IK: elbow bent down and out to the side.
+      const toW = wrist.clone().sub(shoulder);
+      const d = Math.min(toW.length(), s.upper + s.lower - 1e-3);
+      const dir = toW.normalize();
+      const cosA = (s.upper * s.upper + d * d - s.lower * s.lower) / (2 * s.upper * d);
+      const a = Math.acos(THREE.MathUtils.clamp(cosA, -1, 1));
+      const pole = new THREE.Vector3().addScaledVector(up, -1).addScaledVector(side, s.sign * 0.6)
+        .addScaledVector(dir, -new THREE.Vector3().addScaledVector(up, -1).addScaledVector(side, s.sign * 0.6).dot(dir))
+        .normalize();
+      const elbow = shoulder.clone().addScaledVector(dir, Math.cos(a) * s.upper).addScaledVector(pole, Math.sin(a) * s.upper);
+      aimAt(s.arm, s.fore.getWorldPosition(new THREE.Vector3()), elbow.clone().sub(shoulder));
+      aimAt(s.fore, s.hand.getWorldPosition(new THREE.Vector3()), wrist.clone().sub(elbow));
+      // Hand: fingers up (tilted slightly forward), then roll so the thumb points to the chest.
+      aimAt(s.hand, s.finger.getWorldPosition(new THREE.Vector3()), up.clone().addScaledVector(fwd, 0.25));
+      const handPos = s.hand.getWorldPosition(new THREE.Vector3());
+      const axis = s.finger.getWorldPosition(new THREE.Vector3()).sub(handPos).normalize();
+      const thumbDir = s.thumb.getWorldPosition(new THREE.Vector3()).sub(handPos);
+      const want = fwd.clone().negate();
+      thumbDir.addScaledVector(axis, -thumbDir.dot(axis)).normalize();
+      want.addScaledVector(axis, -want.dot(axis)).normalize();
+      const roll = new THREE.Quaternion().setFromUnitVectors(thumbDir, want);
+      const hq = s.hand.getWorldQuaternion(new THREE.Quaternion());
+      const pq = s.hand.parent!.getWorldQuaternion(new THREE.Quaternion());
+      s.hand.quaternion.copy(pq.invert().multiply(roll.multiply(hq)));
+      // Blend from the animated pose to the namaste pose.
+      bones.forEach((b, i) => b.quaternion.copy(this.saved[i].clone().slerp(b.quaternion, w)));
+    }
+    return w;
+  }
+}
 
 // ---------------------------------------------------------------------------
 // Gaze: neck, head and eyes turned towards the camera (the user), on top of the animation
@@ -453,17 +566,21 @@ const _eyePos = new THREE.Vector3();
 // Scene contents (inside <Canvas>)
 // ---------------------------------------------------------------------------
 
+/** Lines that open with a greeting get a namaste. */
+const GREETING = /^(नमस्ते|नमस्कार|નમસ્તે|નમસ્કાર|ਸਤ ਸ੍ਰੀ ਅਕਾਲ|ਨਮਸਤੇ|namaste|namaskar)/i;
+
 interface SceneProps {
   model: THREE.Object3D;
   morphs: Morphs;
   body: Body;
   gaze: Gaze;
+  namaste: Namaste;
   cameraView: CameraView;
   speechRef: React.MutableRefObject<Speech | null>;
   moodRef: React.MutableRefObject<string>;
 }
 
-function AvatarScene({ model, morphs, body, gaze, cameraView, speechRef, moodRef }: SceneProps) {
+function AvatarScene({ model, morphs, body, gaze, namaste, cameraView, speechRef, moodRef }: SceneProps) {
   const { camera, size } = useThree();
   const head = useRef(model.getObjectByName('Head'));
   const eye = useRef(model.getObjectByName('LeftEye'));
@@ -514,6 +631,7 @@ function AvatarScene({ model, morphs, body, gaze, cameraView, speechRef, moodRef
 
     // --- Body, then look at the user ---
     body.update(dt, speaking);
+    body.suppress = namaste.update(dt);
     gaze.update(camera.position);
 
     // --- Camera: fit the frame, gently following the head as the body moves ---
@@ -565,7 +683,7 @@ const AvatarCanvas = forwardRef<GLBAvatarHandle, GLBAvatarProps>(({
   style      = {},
   onReady,
 }, ref) => {
-  const [loaded, setLoaded] = useState<{ model: THREE.Object3D; morphs: Morphs; body: Body; gaze: Gaze } | null>(null);
+  const [loaded, setLoaded] = useState<{ model: THREE.Object3D; morphs: Morphs; body: Body; gaze: Gaze; namaste: Namaste } | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const speechRef = useRef<Speech | null>(null);
   const moodRef = useRef<string>(mood);
@@ -574,6 +692,11 @@ const AvatarCanvas = forwardRef<GLBAvatarHandle, GLBAvatarProps>(({
 
   // A greeting gesture shows as a happy face; otherwise the mood the app asks for.
   moodRef.current = gesture === 'namaste' || gesture === 'wave' ? 'happy' : mood;
+
+  // The app asks for a namaste (greeting screens): fold hands once.
+  useEffect(() => {
+    if (gesture === 'namaste' && loaded) loaded.namaste.start();
+  }, [gesture, loaded]);
 
   useEffect(() => {
     let cancelled = false;
@@ -585,10 +708,11 @@ const AvatarCanvas = forwardRef<GLBAvatarHandle, GLBAvatarProps>(({
       body = new Body(model, clips);
       if (!body.hasClips) lowerArms(model);
       const gaze = new Gaze(model, body.hasClips);
-      setLoaded({ model, morphs, body, gaze });
+      const namaste = new Namaste(model);
+      setLoaded({ model, morphs, body, gaze, namaste });
       if (import.meta.env.DEV) {
-        // Dev-only hook for automated lip-sync checks (stripped from production builds).
-        ((window as any).__avatars ??= []).push({ morphs, speechRef });
+        // Dev-only hook for automated avatar checks (stripped from production builds).
+        ((window as any).__avatars ??= []).push({ morphs, speechRef, body, model, clips });
       }
       onReadyRef.current?.();
     }).catch(err => {
@@ -608,10 +732,12 @@ const AvatarCanvas = forwardRef<GLBAvatarHandle, GLBAvatarProps>(({
   useEffect(() => stop, []);
 
   useImperativeHandle(ref, () => ({
-    speakAudio(audioBuffer, _text, _lang, opts) {
+    speakAudio(audioBuffer, text, _lang, opts) {
       // Not ready (still loading or failed): let tts.ts play the audio normally instead.
       if (!loaded || loadError) return false;
       stop();
+      // Greets with folded hands when the line starts with a greeting.
+      if (GREETING.test(text.trim())) loaded.namaste.start();
       const ctx = getAudioContext();
       void resumeAudio();
       const source = ctx.createBufferSource();
@@ -649,6 +775,7 @@ const AvatarCanvas = forwardRef<GLBAvatarHandle, GLBAvatarProps>(({
             morphs={loaded.morphs}
             body={loaded.body}
             gaze={loaded.gaze}
+            namaste={loaded.namaste}
             cameraView={cameraView}
             speechRef={speechRef}
             moodRef={moodRef}
