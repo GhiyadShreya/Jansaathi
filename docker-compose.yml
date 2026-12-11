@@ -10,6 +10,16 @@
 # output falls back to the browser's built-in speech.
 # To enable AI and Speakatoo voices: cp backend/.env.example backend/.env
 # and fill in the values, then run `docker compose up --build`.
+#
+# Offline AI backup (optional, for when venue wifi fails):
+#
+#   docker compose --profile ollama up
+#   docker compose exec ollama ollama pull llama3.2   # once, ~2 GB
+#
+# The backend tries Groq first and falls back to this Ollama server. Small
+# local models are noticeably weaker in Hindi, Gujarati and Punjabi, so this
+# is a backup, not the main path. Don't enable it on Render or a 2-core
+# Codespace.
 
 services:
   backend:
@@ -22,6 +32,7 @@ services:
     environment:
       DATA_DIR: /data
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://ollama:11434}
     volumes:
       - backend-data:/data
     healthcheck:
@@ -45,5 +56,15 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  ollama:
+    image: ollama/ollama
+    profiles: ["ollama"]
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama-data:/root/.ollama
+    restart: unless-stopped
+
 volumes:
   backend-data:
+  ollama-data:
