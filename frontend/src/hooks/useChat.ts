@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { Language, UserProfile } from '../types';
-import { getChatResponse } from '../services/api';
-import { speak, stopSpeaking, replayLast, registerSpeakingCallback, initSpeechRecognition } from '../services/tts';
+import { getChatReply } from '../services/api';
+import { speak, speakSegments, stopSpeaking, replayLast, registerSpeakingCallback, initSpeechRecognition } from '../services/tts';
 import { storage } from '../services/storage';
 
 export interface ChatMessage {
@@ -30,10 +30,12 @@ export function useChat(profile: UserProfile, language: Language) {
     setChatHistory(prev => [...prev, { role: 'user', text }]);
     setInputText('');
     setIsThinking(true);
-    const reply = await getChatResponse(text, profile, language);
+    const { reply, segments } = await getChatReply(text, profile, language);
     setIsThinking(false);
     setChatHistory(prev => [...prev, { role: 'ai', text: reply }]);
-    speak(reply, language);
+    // Segments: spoken part by part, the avatar's mood following each part.
+    if (segments) speakSegments(segments, language);
+    else speak(reply, language);
   };
 
   const toggleRecording = () => {

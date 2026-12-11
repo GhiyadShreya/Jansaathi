@@ -37,7 +37,7 @@ export const Avatar: React.FC<AvatarProps> = ({
 
   // Route chat TTS audio through this avatar so it lip-syncs.
   useEffect(() => registerAudioBufferCallback(
-    (buf, text, lang) => avatarRef.current?.speakAudio(buf, text, lang) ?? false,
+    (buf, text, lang, opts) => avatarRef.current?.speakAudio(buf, text, lang, opts) ?? false,
     () => avatarRef.current?.stopSpeech(),
   ), []);
 

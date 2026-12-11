@@ -5,6 +5,7 @@
 
 import { UserProfile, Scheme, Language } from '../types';
 import { API_BASE_URL } from '../config/api';
+import type { SpeechSegment } from './tts';
 
 const BASE_URL = API_BASE_URL;
 
@@ -27,25 +28,43 @@ async function get<T>(path: string): Promise<T> {
   return res.json();
 }
 
-export async function getChatResponse(
+export interface ChatReply {
+  reply: string;
+  /** The reply in 1-3 parts, each with an avatar mood. Absent on error messages. */
+  segments?: SpeechSegment[];
+}
+
+export async function getChatReply(
   message: string,
   profile: UserProfile,
   language: Language,
-): Promise<string> {
+): Promise<ChatReply> {
   try {
-    const data = await post<{ reply: string }>('/chat/', { message, profile, language });
-    return data.reply;
+    const data = await post<{ reply: string; segments?: SpeechSegment[] }>('/chat/', { message, profile, language });
+    const segments = Array.isArray(data.segments)
+      ? data.segments.filter(s => s && typeof s.text === 'string' && s.text.trim())
+      : undefined;
+    return { reply: data.reply, segments: segments?.length ? segments : undefined };
   } catch (e) {
-    console.error('getChatResponse error:', e);
+    console.error('getChatReply error:', e);
     if (e instanceof Error && e.message.includes('AI key not set')) {
-      return language === 'hi'
-        ? 'AI कुंजी सेट नहीं है। AI जवाबों के लिए backend/.env में GROQ_API_KEY जोड़ें।'
-        : 'AI key not set. Add GROQ_API_KEY to backend/.env to enable AI replies.';
+      return {
+        reply: language === 'hi'
+          ? 'AI कुंजी सेट नहीं है। AI जवाबों के लिए backend/.env में GROQ_API_KEY जोड़ें।'
+          : 'AI key not set. Add GROQ_API_KEY to backend/.env to enable AI replies.',
+      };
     }
-    return language === 'hi'
-      ? 'क्षमा करें, अभी जवाब नहीं दे पा रहा। कृपया दोबारा कोशिश करें।'
-      : 'Sorry, I could not respond right now. Please try again.';
+    return {
+      reply: language === 'hi'
+        ? 'क्षमा करें, अभी जवाब नहीं दे पा रहा। कृपया दोबारा कोशिश करें।'
+        : 'Sorry, I could not respond right now. Please try again.',
+    };
   }
+}
+
+/** Plain-text reply, for callers that don't need segments. */
+export async function getChatResponse(message: string, profile: UserProfile, language: Language): Promise<string> {
+  return (await getChatReply(message, profile, language)).reply;
 }
 
 export async function getChatHistory(): Promise<{ role: 'user' | 'ai'; text: string }[]> {

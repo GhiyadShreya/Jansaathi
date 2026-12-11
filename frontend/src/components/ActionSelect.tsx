@@ -101,7 +101,7 @@ export const ActionSelect: React.FC<ActionSelectProps> = ({ language, onSelect }
 
   useEffect(() => {
     const unregister = registerAudioBufferCallback(
-      (buf, text, lang) => avatarRef.current?.speakAudio(buf, text, lang) ?? false,
+      (buf, text, lang, opts) => avatarRef.current?.speakAudio(buf, text, lang, opts) ?? false,
       () => avatarRef.current?.stopSpeech(),
     );
     return unregister;

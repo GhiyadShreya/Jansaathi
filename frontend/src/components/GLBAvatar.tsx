@@ -13,6 +13,7 @@
 import React, { useEffect, useRef, useState, useImperativeHandle, forwardRef } from 'react';
 import { UserRound } from 'lucide-react';
 import { buildVisemesFromAudio } from '../utils/visemes';
+import type { AvatarSpeakOptions } from '../services/tts';
 import { useLowDataMode } from '../utils/lowData';
 
 /** Textures resized to 1024 px and converted to WebP (9.2 MB → 3.3 MB). The original avatar.glb is kept as the source. */
@@ -27,7 +28,7 @@ type AvatarLanguage = 'en' | 'hi' | 'gu' | 'pa';
 
 export interface GLBAvatarHandle {
   /** Feed an AudioBuffer + spoken text → avatar plays it and lip-syncs. Returns false if the avatar can't play it now. */
-  speakAudio: (audioBuffer: AudioBuffer, text: string, lang?: AvatarLanguage) => boolean;
+  speakAudio: (audioBuffer: AudioBuffer, text: string, lang?: AvatarLanguage, opts?: AvatarSpeakOptions) => boolean;
   /** Stop all speech immediately */
   stopSpeech: () => void;
   /** Resume TalkingHead's internal audio context after a user gesture */
@@ -75,6 +76,13 @@ function normalizeLipSyncLanguage(lang?: AvatarLanguage): AvatarLanguage {
   return 'en';
 }
 
+/** App moods → TalkingHead 1.1 moods (neutral, happy, angry, sad, fear, disgust, love, sleep). */
+function toTalkingHeadMood(mood: AvatarMood): string {
+  if (mood === 'thinking') return 'sad';
+  if (mood === 'listening' || mood === 'happy') return 'happy';
+  return 'neutral';
+}
+
 function buildSpeechCue(text: string, durationMs: number) {
   const compact = text.replace(/\s+/g, ' ').trim();
   return {
@@ -105,6 +113,7 @@ const GLBAvatarInner = forwardRef<GLBAvatarHandle, GLBAvatarProps>(({
   const loadedRef     = useRef(false);
   const prevGesture   = useRef<string | null>(null);
   const pendingSpeechRef = useRef<{ audioBuffer: AudioBuffer; text: string } | null>(null);
+  const moodTimerRef  = useRef<number | null>(null);
 
   const languageRef   = useRef(language);
   const glbUrlRef     = useRef(glbUrl);
@@ -121,17 +130,32 @@ const GLBAvatarInner = forwardRef<GLBAvatarHandle, GLBAvatarProps>(({
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  const playSpeech = (audioBuffer: AudioBuffer, text: string, lang?: AvatarLanguage) => {
+  /** Puts the mood the app asked for back after a segment spoken in its own mood. */
+  const restoreMood = () => {
+    if (moodTimerRef.current !== null) {
+      window.clearTimeout(moodTimerRef.current);
+      moodTimerRef.current = null;
+    }
+    try { headRef.current?.setMood?.(toTalkingHeadMood(moodRef.current)); } catch (_) {}
+  };
+
+  const playSpeech = (audioBuffer: AudioBuffer, text: string, lang?: AvatarLanguage, opts?: AvatarSpeakOptions) => {
     const head = headRef.current;
     if (!head) return false;
 
     const durationMs = audioBuffer.duration * 1000;
     const cue = buildSpeechCue(text, durationMs);
-    const track = buildVisemesFromAudio(audioBuffer);
+    // Rhubarb mouth shapes from the backend when they arrived in time, else built from the audio.
+    const track = opts?.track ?? buildVisemesFromAudio(audioBuffer);
     const lipsyncLang = normalizeLipSyncLanguage(lang ?? languageRef.current);
 
     try {
       head.stopSpeaking?.();
+      if (opts?.mood) {
+        if (moodTimerRef.current !== null) window.clearTimeout(moodTimerRef.current);
+        head.setMood?.(opts.mood);
+        moodTimerRef.current = window.setTimeout(restoreMood, durationMs + 300);
+      }
       head.speakAudio({
         audio: audioBuffer,
         words: cue.words,
@@ -153,15 +177,16 @@ const GLBAvatarInner = forwardRef<GLBAvatarHandle, GLBAvatarProps>(({
   // ---------------------------------------------------------------------------
 
   useImperativeHandle(ref, () => ({
-    speakAudio(audioBuffer: AudioBuffer, text: string, lang?: AvatarLanguage) {
+    speakAudio(audioBuffer: AudioBuffer, text: string, lang?: AvatarLanguage, opts?: AvatarSpeakOptions) {
       // Not ready (still loading or failed): let tts.ts play the audio normally instead.
       if (!headRef.current || isLoading || loadError) return false;
       pendingSpeechRef.current = null;
-      return playSpeech(audioBuffer, text, lang);
+      return playSpeech(audioBuffer, text, lang, opts);
     },
 
     stopSpeech() {
       try { headRef.current?.stopSpeaking?.(); } catch (_) {}
+      if (moodTimerRef.current !== null) restoreMood();
     },
 
     resumeAudio() {
@@ -268,6 +293,7 @@ const GLBAvatarInner = forwardRef<GLBAvatarHandle, GLBAvatarProps>(({
 
     return () => {
       cancelled = true;
+      if (moodTimerRef.current !== null) window.clearTimeout(moodTimerRef.current);
       try { headRef.current?.dispose?.(); } catch (_) {}
       headRef.current   = null;
       loadedRef.current = false;
@@ -283,14 +309,9 @@ const GLBAvatarInner = forwardRef<GLBAvatarHandle, GLBAvatarProps>(({
     const head = headRef.current;
     if (!head || isLoading) return;
     try {
-      if (typeof head.setMood === 'function') {
-        const thMood =
-          mood === 'thinking'  ? 'sad'    :
-          mood === 'listening' ? 'happy'  :
-          mood === 'happy'     ? 'happy'  :
-          'neutral';
-        head.setMood(thMood);
-      }
+      // A segment with its own mood is playing; restoreMood() applies this when it ends.
+      if (moodTimerRef.current !== null) return;
+      if (typeof head.setMood === 'function') head.setMood(toTalkingHeadMood(mood));
     } catch (_) {}
   }, [mood, isLoading]);
 
