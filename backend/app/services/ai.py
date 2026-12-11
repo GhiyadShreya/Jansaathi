@@ -1,8 +1,7 @@
 """
-AI service layer - supports Ollama locally with Groq fallback.
-Tries Ollama first, falls back to Groq if Ollama fails and GROQ_API_KEY is configured.
+AI service layer: Groq (two models, one as backup for the other), then Ollama if Groq is unavailable.
+Set GROQ_API_KEY (and optionally GROQ_MODEL / GROQ_FALLBACK_MODEL) in backend/.env for Groq.
 Set OLLAMA_BASE_URL and OLLAMA_MODEL in backend/.env to use Ollama.
-Set GROQ_API_KEY and GROQ_MODEL in backend/.env to enable Groq fallback.
 """
 import asyncio
 import json
@@ -14,12 +13,21 @@ import httpx
 
 from app.services.reply_guard import FigureChecker, has_wrong_script, strip_wrong_script
 from app.services.scheme_reference import MYSCHEME_URL, reference_block
+from app.services.speech_text import spoken_text
 
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
 GROQ_BASE_URL = os.getenv("GROQ_BASE_URL", "https://api.groq.com/openai/v1")
-GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
+# qwen3.8-27b writes noticeably better Gujarati and Punjabi (and cleaner Hindi) than
+# gpt-oss-120b, follows the JSON/spoken-text rules more reliably and answers faster.
+# When one model hits Groq's per-minute limit, the other answers (each has its own quota).
+GROQ_MODEL = os.getenv("GROQ_MODEL", "").strip() or "qwen/qwen3.8-27b"
+GROQ_FALLBACK_MODEL = os.getenv("GROQ_FALLBACK_MODEL", "openai/gpt-oss-120b").strip()
 OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
 OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "llama3.2")
+
+
+class GroqRateLimited(RuntimeError):
+    """This model's per-minute quota is used up."""
 
 
 async def _call_groq(
@@ -28,9 +36,11 @@ async def _call_groq(
     max_tokens: int = 1024,
     temperature: float = 0.3,
     json_mode: bool = False,
+    model: str = GROQ_MODEL,
+    retry_on_limit: bool = True,
 ) -> str:
     payload = {
-        "model": GROQ_MODEL,
+        "model": model,
         "messages": [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_message},
@@ -41,7 +51,7 @@ async def _call_groq(
         # max_tokens against the per-minute token limit, so don't set it higher than needed.
         "max_tokens": max_tokens,
     }
-    if GROQ_MODEL.startswith("openai/gpt-oss"):
+    if model.startswith("openai/gpt-oss"):
         payload["reasoning_effort"] = "low"
     if json_mode:
         payload["response_format"] = {"type": "json_object"}
@@ -53,6 +63,8 @@ async def _call_groq(
         }
         resp = await client.post(url, json=payload, headers=headers)
         if resp.status_code == 429:
+            if not retry_on_limit:
+                raise GroqRateLimited(f"{model} hit its per-minute limit")
             # Per-minute limit hit: wait the few seconds Groq asks for, then retry once.
             try:
                 wait = float(resp.headers.get("retry-after", "2"))
@@ -106,10 +118,18 @@ async def _call_ai(
     json_mode: bool = False,
 ) -> str:
     if GROQ_API_KEY:
-        try:
-            return await _call_groq(system_prompt, user_message, max_tokens, temperature, json_mode)
-        except Exception as groq_error:
-            print(f"Groq failed: {groq_error}. Falling back to Ollama...")
+        models = [GROQ_MODEL] + ([GROQ_FALLBACK_MODEL] if GROQ_FALLBACK_MODEL and GROQ_FALLBACK_MODEL != GROQ_MODEL else [])
+        for i, model in enumerate(models):
+            last = i == len(models) - 1
+            try:
+                # Rate-limited: go straight to the next model rather than waiting (the last one waits).
+                return await _call_groq(system_prompt, user_message, max_tokens, temperature, json_mode,
+                                        model=model, retry_on_limit=last)
+            except Exception as groq_error:
+                if not last:
+                    print(f"[AI] Groq {model} failed ({str(groq_error)[:120]}); trying {models[i + 1]}.")
+                    continue
+                print(f"Groq failed: {groq_error}. Falling back to Ollama...")
 
     try:
         return await _call_ollama(system_prompt, user_message, json_mode)
@@ -134,7 +154,10 @@ _SPELLING_RULE = (
     "spelled here: RuPay, DBT, LPG, Aadhaar, OTP, and scheme codes such as PM-KISAN. Do not "
     "transliterate them. "
     "Apart from those, use only the script of the reply language; never mix in letters from "
-    "another Indian script."
+    "another Indian script. Translate every other English word into the simple everyday word of the "
+    "reply language instead of writing it in that script (e.g. 'concessional interest' is "
+    "'ઓછું વ્યાજ' / 'ਘੱਟ ਵਿਆਜ' / 'कम ब्याज', 'instalments' is 'હપ્તા' / 'ਕਿਸ਼ਤਾਂ' / 'किस्तें'; "
+    "never 'કન્વેન્શનલ' or 'इंस्टॉलमेंट'). Write link labels in the reply language too."
 )
 
 
@@ -170,6 +193,9 @@ def _chat_system_prompt(profile: dict, language: str) -> str:
         "or the state government portal.\n\n"
         "FORMAT RULES (replies show in a small chat bubble and are read aloud):\n"
         "- No tables and no headings. Use short paragraphs and simple bullet lists.\n"
+        "- Put each scheme on its own line as a bullet: '- **Scheme name**: one short line. [official site](url)' "
+        "(link label in the reply language). "
+        "Never run several schemes together in one paragraph.\n"
         "- Mention at most 4 schemes, about 150 words in total.\n"
         "- Bold only scheme names.\n"
         f"{_SPELLING_RULE}"
@@ -178,15 +204,37 @@ def _chat_system_prompt(profile: dict, language: str) -> str:
 
 AVATAR_MOODS = ("neutral", "happy", "sad")
 
-_SEGMENTS_RULE = (
-    "\n\nOUTPUT: return ONLY a JSON object, no other text, shaped like "
-    '{"segments": [{"text": "...", "mood": "neutral"}]}. '
-    "Split the reply into 1 to 3 segments in reading order; each text is part of the reply and "
-    "follows all the rules above (markdown allowed). Make the first segment one short sentence "
-    "(a greeting or the gist): it is spoken while the rest is prepared. The avatar speaks each segment with its "
-    "mood, one of: neutral, happy, sad. Use happy for greetings and good news (for example the "
-    "user is likely eligible), sad for sympathy (hardship, or not eligible), otherwise neutral."
-)
+_SAY_RULES = {
+    "en": "Call schemes by their short spoken name, not a letter code (P M Kisan, crop insurance "
+          "scheme, Kisan Credit Card; not PMFBY or KCC). Amounts like 6,000 rupees.",
+    "hi": "Write everything in Devanagari as it is spoken. Call schemes by their short spoken name, "
+          "not a letter code (पीएम किसान, फसल बीमा योजना, किसान क्रेडिट कार्ड; not PMFBY, "
+          "पीएमएफबीवाई or KCC), and ₹6,000 as 6,000 रुपये.",
+    "pa": "Write everything in Gurmukhi as it is spoken. Call schemes by their short spoken name, "
+          "not a letter code (ਪੀਐਮ ਕਿਸਾਨ, ਫ਼ਸਲ ਬੀਮਾ ਯੋਜਨਾ, ਕਿਸਾਨ ਕ੍ਰੈਡਿਟ ਕਾਰਡ; not PMFBY, "
+          "ਪੀਐਮਐਫਬੀਵਾਈ or KCC), and ₹6,000 as 6,000 ਰੁਪਏ.",
+    "gu": "Write everything in Gujarati script as it is spoken. Call schemes by their short spoken "
+          "name, not a letter code (પીએમ કિસાન, પાક વીમા યોજના, કિસાન ક્રેડિટ કાર્ડ; not PMFBY, "
+          "પીએમએફબીવાય or KCC), and ₹6,000 as 6,000 રૂપિયા.",
+}
+
+
+def _segments_rule(language: str) -> str:
+    return (
+        "\n\nOUTPUT: return ONLY a JSON object, no other text, shaped like "
+        '{"segments": [{"text": "...", "say": "...", "mood": "neutral"}]}. '
+        "Split the reply into 1 to 3 segments in reading order; each text is part of the reply and "
+        "follows all the rules above (markdown allowed). Make the first segment one short sentence "
+        "(a greeting or the gist): it is spoken while the rest is prepared.\n"
+        "say: what the avatar says aloud for that segment, like a friendly person talking, not "
+        "reading the screen. At most 2 short sentences per segment. Summarise lists (name the "
+        "schemes, skip the details shown on screen, e.g. 'details and links are on your screen'). "
+        "No links, no markdown, no symbols, no bullet points. Use only facts and numbers that are "
+        f"in that segment's text. {_SAY_RULES.get(language, _SAY_RULES['en'])} Phrases about the "
+        "screen ('details are on your screen') belong only in say, never in text.\n"
+        "mood: one of neutral, happy, sad. Use happy for greetings and good news (for example the "
+        "user is likely eligible), sad for sympathy (hardship, or not eligible), otherwise neutral."
+    )
 
 
 def _parse_segments(raw: str) -> list[dict[str, str]] | None:
@@ -206,24 +254,32 @@ def _parse_segments(raw: str) -> list[dict[str, str]] | None:
             continue
         segments = []
         for item in items:
+            say = None
             if isinstance(item, str):
                 seg_text, mood = item, "neutral"
             elif isinstance(item, dict):
-                seg_text, mood = item.get("text"), item.get("mood")
+                seg_text, mood, say = item.get("text"), item.get("mood"), item.get("say")
             else:
                 continue
             if isinstance(seg_text, str) and seg_text.strip():
-                segments.append({"text": seg_text.strip(), "mood": mood if mood in AVATAR_MOODS else "neutral"})
+                segment = {"text": seg_text.strip(), "mood": mood if mood in AVATAR_MOODS else "neutral"}
+                if isinstance(say, str) and say.strip():
+                    segment["say"] = say.strip()
+                segments.append(segment)
         if segments:
             if len(segments) > 3:  # keep at most 3: fold the rest into the third
-                rest = "\n\n".join(s["text"] for s in segments[2:])
-                segments = segments[:2] + [{"text": rest, "mood": segments[2]["mood"]}]
+                rest = segments[2:]
+                folded = {"text": "\n\n".join(s["text"] for s in rest), "mood": rest[0]["mood"]}
+                says = [s["say"] for s in rest if s.get("say")]
+                if says:
+                    folded["say"] = " ".join(says)
+                segments = segments[:2] + [folded]
             return segments
     return None
 
 
-async def _ask_segments(base_prompt: str, message: str, temperature: float = 0.3) -> list[dict[str, str]]:
-    raw = await _call_ai(base_prompt + _SEGMENTS_RULE, message, temperature=temperature, json_mode=True)
+async def _ask_segments(base_prompt: str, message: str, language: str, temperature: float = 0.3) -> list[dict[str, str]]:
+    raw = await _call_ai(base_prompt + _segments_rule(language), message, temperature=temperature, json_mode=True)
     segments = _parse_segments(raw)
     if segments:
         return segments
@@ -237,10 +293,10 @@ async def _ask_segments(base_prompt: str, message: str, temperature: float = 0.3
 async def get_chat_segments(message: str, profile: dict, language: str) -> list[dict[str, str]]:
     """The reply as 1-3 segments {text, mood}, each checked by the reply guard."""
     base_prompt = _chat_system_prompt(profile, language)
-    segments = await _ask_segments(base_prompt, message)
+    segments = await _ask_segments(base_prompt, message, language)
     if has_wrong_script("\n\n".join(s["text"] for s in segments), language):
         print("[AI] Reply mixed in letters from another script; regenerating once.")
-        segments = await _ask_segments(base_prompt, message, temperature=0.1)
+        segments = await _ask_segments(base_prompt, message, language, temperature=0.1)
         segments = [{**s, "text": strip_wrong_script(s["text"], language)} for s in segments]
 
     checker = FigureChecker([message, *profile.values()], context="\n\n".join(s["text"] for s in segments))
@@ -249,10 +305,25 @@ async def get_chat_segments(message: str, profile: dict, language: str) -> list[
         cleaned, dropped = checker.clean(segment["text"])
         if dropped:
             print(f"[AI] Removed sentences with unverified figures: {dropped}")
-        if cleaned:
-            guarded.append({**segment, "text": cleaned})
+        if not cleaned:
+            continue
+        out = {**segment, "text": cleaned}
+        say = segment.get("say")
+        if say:
+            # The spoken version goes through the same guard; if the guard changed the text
+            # or the speech, or the speech is in the wrong script, read the checked text instead.
+            say_clean, say_dropped = checker.clean(say)
+            if dropped or say_dropped or not say_clean or has_wrong_script(say_clean, language):
+                out.pop("say")
+            else:
+                out["say"] = say_clean
+        guarded.append(out)
     # Same as before segments: if the guard removed everything, keep the reply as it was.
-    return guarded or [s for s in segments if s["text"]]
+    result = guarded or [{k: v for k, v in s.items() if k != "say"} for s in segments if s["text"]]
+    # Always send a clean spoken version: no markdown/links, codes and symbols said in words.
+    for segment in result:
+        segment["say"] = spoken_text(segment.get("say") or segment["text"], language) or spoken_text(segment["text"], language)
+    return result
 
 
 async def get_chat_response(message: str, profile: dict, language: str) -> str:

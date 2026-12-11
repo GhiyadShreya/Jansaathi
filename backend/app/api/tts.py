@@ -46,8 +46,12 @@ SPEAKATOO_FORMAT = os.getenv("SPEAKATOO_TTS_FORMAT", "wav").lower()
 # --- ElevenLabs ----------------------------------------------------------------
 ELEVENLABS_API_KEY = os.getenv("ELEVENLABS_API_KEY", "").strip()
 ELEVENLABS_BASE_URL = os.getenv("ELEVENLABS_BASE_URL", "https://api.elevenlabs.io").rstrip("/")
-# eleven_v3 covers en, hi, pa and gu. (multilingual_v2 and flash_v2_5 have no Gujarati.)
-ELEVENLABS_MODEL_ID = os.getenv("ELEVENLABS_MODEL_ID", "eleven_v3").strip()
+# English and Hindi use eleven_multilingual_v2: the most natural-sounding model, about 3x
+# faster than v3 (0.9 s vs 2.6 s for a sentence), and it accepts previous_text/next_text so
+# chunks of one reply join smoothly. Gujarati and Punjabi need eleven_v3 (v2 has neither).
+# ELEVENLABS_MODEL_ID overrides every language; ELEVENLABS_MODEL_ID_<LANG> one language.
+ELEVENLABS_MODEL_ID = os.getenv("ELEVENLABS_MODEL_ID", "").strip()
+_DEFAULT_MODELS = {"en": "eleven_multilingual_v2", "hi": "eleven_multilingual_v2", "pa": "eleven_v3", "gu": "eleven_v3"}
 # mp3_* or wav_* only: those play in every browser. MP3 is converted for Rhubarb by mpg123.
 ELEVENLABS_OUTPUT_FORMAT = os.getenv("ELEVENLABS_OUTPUT_FORMAT", "mp3_44100_128").strip().lower()
 # One multilingual voice for all languages; per-language overrides are optional.
@@ -57,8 +61,17 @@ ELEVENLABS_VOICE_IDS = {
     for lang in ("en", "hi", "pa", "gu")
 }
 ELEVENLABS_MODEL_IDS = {
-    lang: (os.getenv(f"ELEVENLABS_MODEL_ID_{lang.upper()}", "").strip() or ELEVENLABS_MODEL_ID)
+    lang: (os.getenv(f"ELEVENLABS_MODEL_ID_{lang.upper()}", "").strip() or ELEVENLABS_MODEL_ID or _DEFAULT_MODELS[lang])
     for lang in ("en", "hi", "pa", "gu")
+}
+# Conversational delivery: a little less stability gives livelier intonation; v3 only accepts
+# stability 0.0 / 0.5 / 1.0, so it keeps its default ("natural").
+ELEVENLABS_VOICE_SETTINGS = {
+    "stability": float(os.getenv("ELEVENLABS_STABILITY", "0.4")),
+    "similarity_boost": float(os.getenv("ELEVENLABS_SIMILARITY", "0.8")),
+    "style": float(os.getenv("ELEVENLABS_STYLE", "0.15")),
+    "use_speaker_boost": True,
+    "speed": float(os.getenv("ELEVENLABS_SPEED", "1.0")),
 }
 
 TTS_PROVIDER = (os.getenv("TTS_PROVIDER", "").strip().lower()
@@ -98,7 +111,7 @@ PRESET_TEXTS: dict[str, dict[str, str]] = {
     },
 }
 
-_cache_lock = asyncio.Lock()
+_cache_locks: dict[str, asyncio.Lock] = {}  # one per clip, so different clips generate in parallel
 
 # --- Rhubarb Lip Sync (optional) -------------------------------------------------
 # Rhubarb's phonetic recognizer is language-independent. If the binary is missing the
@@ -118,6 +131,10 @@ class TTSRequest(BaseModel):
     lang: str
     category: str = "generic"
     cache_key: str | None = None
+    # The text spoken just before / after this clip (same reply): ElevenLabs uses it to keep
+    # the intonation continuous across chunks. Ignored by models that don't support it.
+    previous_text: str | None = Field(default=None, max_length=1000)
+    next_text: str | None = Field(default=None, max_length=1000)
 
 
 def _ensure_cache_index() -> None:
@@ -137,8 +154,10 @@ def _write_cache_index(data: dict[str, Any]) -> None:
     INDEX_PATH.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
-def _build_cache_key(category: str, lang: str, text: str, cache_key: str | None = None) -> str:
+def _build_cache_key(category: str, lang: str, text: str, cache_key: str | None = None, context: str = "") -> str:
     source = cache_key.strip() if cache_key else text.strip()
+    if context:
+        source = f"{source}|ctx:{context}"
     if TTS_PROVIDER == "elevenlabs":
         # A new voice, model or format must not reuse clips made with the old one.
         voice = ELEVENLABS_VOICE_IDS.get(lang, "")
@@ -147,8 +166,8 @@ def _build_cache_key(category: str, lang: str, text: str, cache_key: str | None 
     return digest
 
 
-def _cache_path(category: str, lang: str, text: str, cache_key: str | None = None) -> Path:
-    digest = _build_cache_key(category, lang, text, cache_key)
+def _cache_path(category: str, lang: str, text: str, cache_key: str | None = None, context: str = "") -> Path:
+    digest = _build_cache_key(category, lang, text, cache_key, context)
     directory = CACHE_DIR / category / lang
     directory.mkdir(parents=True, exist_ok=True)
     return directory / f"{digest}.{AUDIO_FORMAT}"
@@ -305,7 +324,20 @@ def _missing_config() -> list[str]:
     return missing
 
 
-async def _request_elevenlabs_audio(text: str, lang: str) -> bytes:
+def _supports_context(model_id: str) -> bool:
+    return not model_id.startswith("eleven_v3")
+
+
+def _context_key(lang: str, previous_text: str | None, next_text: str | None) -> str:
+    """Part of the cache key for chunk context, only when the language's model uses it."""
+    if TTS_PROVIDER != "elevenlabs" or not _supports_context(ELEVENLABS_MODEL_IDS.get(lang, "")):
+        return ""
+    if not (previous_text or next_text):
+        return ""
+    return hashlib.sha256(f"{previous_text or ''}|{next_text or ''}".encode("utf-8")).hexdigest()[:12]
+
+
+async def _request_elevenlabs_audio(text: str, lang: str, previous_text: str | None = None, next_text: str | None = None) -> bytes:
     _validate_lang(lang)
     if not ELEVENLABS_API_KEY:
         raise HTTPException(status_code=503, detail="ElevenLabs is not configured. Missing: ELEVENLABS_API_KEY")
@@ -317,6 +349,12 @@ async def _request_elevenlabs_audio(text: str, lang: str) -> bytes:
     payload: dict[str, Any] = {"text": text, "model_id": model_id}
     if not model_id.startswith("eleven_multilingual_v2"):  # that model rejects language_code
         payload["language_code"] = lang
+    if _supports_context(model_id):
+        payload["voice_settings"] = ELEVENLABS_VOICE_SETTINGS
+        if previous_text:
+            payload["previous_text"] = previous_text
+        if next_text:
+            payload["next_text"] = next_text
     async with httpx.AsyncClient(timeout=60.0) as client:
         response = await client.post(
             f"{ELEVENLABS_BASE_URL}/v1/text-to-speech/{voice_id}",
@@ -335,9 +373,9 @@ async def _request_elevenlabs_audio(text: str, lang: str) -> bytes:
     raise RuntimeError(f"ElevenLabs error {response.status_code}: {str(detail)[:300]}")
 
 
-async def _request_audio(text: str, lang: str) -> bytes:
+async def _request_audio(text: str, lang: str, previous_text: str | None = None, next_text: str | None = None) -> bytes:
     if TTS_PROVIDER == "elevenlabs":
-        return await _request_elevenlabs_audio(text, lang)
+        return await _request_elevenlabs_audio(text, lang, previous_text, next_text)
     return await _request_speakatoo_audio(text, lang)
 
 
@@ -420,18 +458,21 @@ async def _cache_audio(
     lang: str,
     text: str,
     cache_key: str | None = None,
+    previous_text: str | None = None,
+    next_text: str | None = None,
 ) -> Path:
     _validate_lang(lang)
     _validate_category(category)
-    path = _cache_path(category, lang, text, cache_key)
+    path = _cache_path(category, lang, text, cache_key, _context_key(lang, previous_text, next_text))
     if path.exists():
         return path
 
-    async with _cache_lock:
+    lock = _cache_locks.setdefault(str(path), asyncio.Lock())
+    async with lock:
         if path.exists():
             return path
 
-        audio_bytes = await _request_audio(text, lang)
+        audio_bytes = await _request_audio(text, lang, previous_text, next_text)
         path.write_bytes(audio_bytes)
 
         index = _read_cache_index()
@@ -628,6 +669,8 @@ async def synthesize(req: TTSRequest):
             lang=req.lang,
             text=text,
             cache_key=req.cache_key,
+            previous_text=req.previous_text,
+            next_text=req.next_text,
         )
     except HTTPException:
         raise
@@ -646,7 +689,7 @@ async def synthesize_visemes(req: TTSRequest):
     _validate_lang(req.lang)
     category = req.category.strip() or "generic"
     _validate_category(category)
-    path = _cache_path(category, req.lang, text, req.cache_key)
+    path = _cache_path(category, req.lang, text, req.cache_key, _context_key(req.lang, req.previous_text, req.next_text))
     if not path.exists():
         raise HTTPException(status_code=404, detail="Audio not generated yet.")
     return await _visemes_response(path)

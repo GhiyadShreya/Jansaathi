@@ -49,12 +49,17 @@ let speechGeneration = 0;
 /** Avatar moods the AI can pick per segment. */
 export type SpeechMood = 'neutral' | 'happy' | 'sad';
 export interface SpeechSegment {
+  /** What is shown on screen (markdown). */
   text: string;
+  /** What is said aloud: a shorter, spoken version (no links or symbols). Falls back to `text`. */
+  say?: string;
   mood?: SpeechMood;
 }
 export interface AvatarSpeakOptions {
   /** Rhubarb mouth shapes from the backend; absent → built from the audio. */
   track?: VisemeTrack | null;
+  /** Rhubarb shapes still on their way: the avatar starts with audio-based shapes and switches when they arrive. */
+  trackLater?: Promise<VisemeTrack | null>;
   mood?: SpeechMood;
 }
 interface PlayExtras {
@@ -124,7 +129,10 @@ function finishSpeech(onEnd?: () => void, continues = false) {
 }
 
 // --- Rhubarb visemes from the backend (optional) ---------------------------------
-const VISEME_TIMEOUT_MS = 800;
+// Rhubarb gets this long before the audio starts; after that the audio starts with
+// mouth shapes built in the browser and Rhubarb's replace them when they arrive.
+const VISEME_GRACE_MS = 250;
+const VISEME_TIMEOUT_MS = 4000;
 let rhubarbMissing = false;
 
 function isVisemeTrack(t: any): t is VisemeTrack {
@@ -160,14 +168,20 @@ async function playThroughAvatar(
   const candidates = avatarCandidates();
   if (candidates.length === 0) return false;
   try {
-    // Decode (on the context the avatar plays and lip-syncs on) and fetch Rhubarb visemes at the same time.
-    const [buf, track] = await Promise.all([
-      blob.arrayBuffer().then((data) => getAudioContext().decodeAudioData(data)),
-      extras.visemes ? extras.visemes() : Promise.resolve(null),
+    // Decode (on the context the avatar plays and lip-syncs on) while Rhubarb visemes are fetched.
+    const trackLater = extras.visemes ? extras.visemes() : Promise.resolve(null);
+    const buf = await blob.arrayBuffer().then((data) => getAudioContext().decodeAudioData(data));
+    const pending = Symbol('pending');
+    const track = await Promise.race([
+      trackLater,
+      new Promise<typeof pending>(resolve => window.setTimeout(() => resolve(pending), VISEME_GRACE_MS)),
     ]);
     if (isCancelled || gen !== speechGeneration) return true;
+    const opts: AvatarSpeakOptions = track === pending
+      ? { track: null, trackLater, mood: extras.mood }
+      : { track, mood: extras.mood };
     // The first avatar that is ready plays it; if none is (still loading), play plain audio.
-    if (!candidates.some(a => a.speak(buf, text, lang, { track, mood: extras.mood }) !== false)) return false;
+    if (!candidates.some(a => a.speak(buf, text, lang, opts) !== false)) return false;
     activeSpeechTimeout = window.setTimeout(() => {
       activeSpeechTimeout = null;
       finishSpeech(onEnd, extras.continues);
@@ -291,13 +305,20 @@ interface FetchedSpeech {
   visemes: () => Promise<VisemeTrack | null>;
 }
 
-/** Gets TTS audio from the backend; `visemes` asks for Rhubarb mouth shapes for the same clip. */
-async function fetchSpeech(text: string, lang: Language, options?: SpeakOptions): Promise<FetchedSpeech> {
+/**
+ * Gets TTS audio from the backend; `visemes` asks for Rhubarb mouth shapes for the same clip.
+ * `context` is the text spoken just before/after this clip, so the voice's intonation flows on.
+ */
+async function fetchSpeech(
+  text: string, lang: Language, options?: SpeakOptions, context?: { previous?: string; next?: string },
+): Promise<FetchedSpeech> {
   const body = JSON.stringify({
     text,
     lang,
     category: options?.category || 'generic',
     cache_key: options?.cacheKey || null,
+    previous_text: context?.previous || null,
+    next_text: context?.next || null,
   });
   const response = await fetch(`${API_BASE}/api/tts`, {
     method: 'POST',
@@ -473,8 +494,9 @@ export function speakSegments(segments: SpeechSegment[], lang: Language, onEnd?:
   lastOptions = options;
   lastSegments = segments;
 
+  // Say the spoken version when the AI wrote one; otherwise the screen text without markdown/links.
   const parts = segments.flatMap(s =>
-    chunkForSpeech(stripMarkdown(s.text)).map(text => ({ text, mood: s.mood })),
+    chunkForSpeech(stripMarkdown(s.say?.trim() || s.text)).map(text => ({ text, mood: s.mood })),
   );
   if (parts.length === 0) {
     onEnd?.();
@@ -483,7 +505,10 @@ export function speakSegments(segments: SpeechSegment[], lang: Language, onEnd?:
   isSpeakingCallback?.(true);
 
   const fetches: Promise<FetchedSpeech>[] = [];
-  const fetchPart = (i: number) => (fetches[i] ??= fetchSpeech(parts[i].text, lang, options));
+  const fetchPart = (i: number) => (fetches[i] ??= fetchSpeech(parts[i].text, lang, options, {
+    previous: parts[i - 1]?.text,
+    next: parts[i + 1]?.text,
+  }));
 
   const playPart = async (i: number): Promise<void> => {
     if (gen !== speechGeneration) return;
