@@ -1,24 +1,11 @@
-/**
- * GLBAvatar.tsx
- * The avatar component used across the app. The 3D part (AvatarCanvas.tsx, with
- * Three.js) is loaded on demand; in low-data mode it is never loaded and a static
- * badge is shown instead.
- */
-
 import React, { forwardRef, lazy, Suspense } from 'react';
 import { UserRound } from 'lucide-react';
 import { useLowDataMode } from '../utils/lowData';
 import type { AvatarSpeakOptions } from '../services/tts';
 
-/**
- * avatar.glb (the source) with textures resized to 1024 px WebP and the outfit repainted
- * as a kurti, churidar and juttis (tools/avatar/). 9.2 MB → 3.2 MB.
- */
+// Source avatar.glb with 1024 px WebP textures and the outfit repainted (tools/avatar/): 9.2 MB -> 3.2 MB.
 export const AVATAR_GLB_URL = '/avatar-saathi.glb';
-
-// ---------------------------------------------------------------------------
-// Types
-// ---------------------------------------------------------------------------
+export const AVATAR_ANIMATIONS_URL = '/avatar-animations.glb';
 
 type AvatarMood = 'neutral' | 'happy' | 'thinking' | 'listening';
 type AvatarLanguage = 'en' | 'hi' | 'gu' | 'pa';
@@ -27,9 +14,7 @@ export type CameraView = 'upper' | 'full' | 'head';
 export interface GLBAvatarHandle {
   /** Play an AudioBuffer and lip-sync to it. Returns false if the avatar can't play it now. */
   speakAudio: (audioBuffer: AudioBuffer, text: string, lang?: AvatarLanguage, opts?: AvatarSpeakOptions) => boolean;
-  /** Stop all speech immediately */
   stopSpeech: () => void;
-  /** Resume the shared audio context after a user gesture */
   resumeAudio: () => void;
 }
 
@@ -59,10 +44,7 @@ const Spinner: React.FC<{ className?: string; style?: React.CSSProperties }> = (
   </div>
 );
 
-/**
- * In low-data mode the 3D model is never downloaded: a static badge is shown instead,
- * the ref stays null, and tts.ts plays the voice as plain audio.
- */
+/** In low-data mode the 3D model is never downloaded; a static badge is shown and tts.ts plays plain audio. */
 export const GLBAvatar = forwardRef<GLBAvatarHandle, GLBAvatarProps>((props, ref) => {
   const lowData = useLowDataMode();
   if (!lowData) {

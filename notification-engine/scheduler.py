@@ -19,7 +19,6 @@ class ScheduleRule:
     recurring: bool = False
 
 
-# Demo hardcoded schedule for hackathon
 SCHEDULE = [
     ScheduleRule(
         id="pmkisan_q1",
@@ -70,7 +69,6 @@ SCHEDULE = [
 
 
 def get_due_notifications(now: datetime | None = None) -> list[ScheduleRule]:
-    """Returns rules that should fire today"""
     if now is None:
         now = datetime.now()
     
@@ -83,7 +81,6 @@ def get_due_notifications(now: datetime | None = None) -> list[ScheduleRule]:
 
 
 if __name__ == "__main__":
-    # Test: show what's due today
     due = get_due_notifications()
     print(f"Due today ({datetime.now().strftime('%B %d')}): {len(due)} notification(s)")
     for rule in due:

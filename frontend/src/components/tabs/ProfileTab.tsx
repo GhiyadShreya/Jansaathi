@@ -2,6 +2,8 @@ import React from 'react';
 import { motion } from 'motion/react';
 import { Language, UserProfile } from '../../types';
 import { ProfileForm } from '../ProfileForm';
+import { RestartButton } from '../RestartButton';
+import { tr } from '../../utils/i18n';
 
 interface ProfileTabProps {
   language: Language;
@@ -9,10 +11,11 @@ interface ProfileTabProps {
   setProfile: (profile: UserProfile) => void;
   onSave: () => void;
   isSaving: boolean;
+  onRestart: () => void;
 }
 
 export const ProfileTab: React.FC<ProfileTabProps> = ({
-  language, profile, setProfile, onSave, isSaving,
+  language, profile, setProfile, onSave, isSaving, onRestart,
 }) => (
   <motion.div
     initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -10 }}
@@ -38,6 +41,14 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
         language={language}
         isSaving={isSaving}
       />
+    </div>
+
+    <div className="rounded-3xl p-6 mt-5 space-y-3" style={{ background: 'white', border: '1px solid #F0EDE8' }}>
+      <h3 className="font-black text-gray-800">{tr(language, { en: 'Start over', hi: 'फिर से शुरू करें', pa: 'ਮੁੜ ਸ਼ੁਰੂ ਕਰੋ', gu: 'ફરી શરૂ કરો' })}</h3>
+      <p className="text-sm text-gray-500">
+        {tr(language, { en: 'For a new person, or to fill everything in again.', hi: 'नए व्यक्ति के लिए, या सब कुछ फिर से भरने के लिए।', pa: 'ਨਵੇਂ ਵਿਅਕਤੀ ਲਈ, ਜਾਂ ਸਭ ਕੁਝ ਮੁੜ ਭਰਨ ਲਈ।', gu: 'નવી વ્યક્તિ માટે, અથવા બધું ફરી ભરવા માટે.' })}
+      </p>
+      <RestartButton language={language} onRestart={onRestart} />
     </div>
   </motion.div>
 );

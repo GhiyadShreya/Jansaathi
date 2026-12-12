@@ -16,15 +16,18 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 import uvicorn 
-from app.api import chat, schemes, notifications, profile, health, verify, tts, stt
+from app.api import chat, forms, schemes, notifications, profile, health, verify, tts, stt
+from app.services import ai
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     # Prepare preset voice clips (and their lip-sync data) in the background;
     # the server starts answering immediately.
     task = asyncio.create_task(tts.preload_model())
+    warm = asyncio.create_task(ai.warm_ollama())
     yield
     task.cancel()
+    warm.cancel()
 
 
 app = FastAPI(
@@ -35,7 +38,6 @@ app = FastAPI(
 )
 
 # Comma-separated list of frontend origins allowed to call the API.
-# e.g. ALLOWED_ORIGINS=https://jansaathi.vercel.app,http://localhost:3000
 ALLOWED_ORIGINS = [
     o.strip().rstrip("/")
     for o in os.getenv("ALLOWED_ORIGINS", "http://localhost:5173,http://localhost:3000").split(",")
@@ -56,6 +58,7 @@ app.include_router(schemes.router,        prefix="/api/schemes",      tags=["Sch
 app.include_router(verify.router,         prefix="/api/verify",       tags=["Verify"])
 app.include_router(notifications.router,  prefix="/api/notifications", tags=["Notifications"])
 app.include_router(profile.router,        prefix="/api/profile",      tags=["Profile"])
+app.include_router(forms.router,          prefix="/api/forms",        tags=["Forms"])
 app.include_router(tts.router,            prefix="/api",              tags=["TTS"])
 app.include_router(stt.router,            prefix="/api",              tags=["STT"])
 

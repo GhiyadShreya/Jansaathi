@@ -20,6 +20,13 @@ class UserProfile(BaseModel):
     gender: str = ""
     phone: Optional[str] = None
     documents: List[str] = []
+    marital_status: str = ""
+    residence: str = ""
+    family_income: str = ""
+    student: str = ""
+    disability: str = ""
+    minority: str = ""
+    govt_employee: str = ""
 
     @model_validator(mode="before")
     @classmethod
@@ -28,7 +35,14 @@ class UserProfile(BaseModel):
         if not isinstance(value, dict):
             return value
         data = dict(value)
-        for field in ("name", "age", "occupation", "state", "income", "category", "gender"):
+        for camel, snake in (("maritalStatus", "marital_status"), ("familyIncome", "family_income"),
+                             ("isStudent", "student"), ("isDisability", "disability"),
+                             ("isMinority", "minority"), ("isGovtEmployee", "govt_employee")):
+            if camel in data and not data.get(snake):
+                data[snake] = data[camel]
+        for field in ("name", "age", "occupation", "state", "income", "category", "gender",
+                      "marital_status", "residence", "family_income", "student", "disability",
+                      "minority", "govt_employee"):
             if field in data:
                 data[field] = "" if data[field] is None else str(data[field])
         return data
@@ -63,9 +77,3 @@ class Notification(BaseModel):
     type: str  # scheme | reminder | alert
     timestamp: str
     read: bool = False
-
-
-class VerifyRequest(BaseModel):
-    doc_name: str
-    scheme_title: str
-    language: Language = Language.en

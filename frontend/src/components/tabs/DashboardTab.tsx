@@ -3,9 +3,9 @@ import { motion } from 'motion/react';
 import { ChevronRight, Mic, Send } from 'lucide-react';
 import { ChatMarkdown } from '../ui/ChatMarkdown';
 
-
 import { Language, UserProfile, Scheme, LANGUAGES } from '../../types';
 import { SchemeList } from '../SchemeList';
+import { InsightsPanel } from '../InsightsPanel';
 import { QUICK_PROMPTS } from '../../constants/quickPrompts';
 import { Tab } from '../../hooks/useAppState';
 import { useChat } from '../../hooks/useChat';
@@ -31,7 +31,6 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
         initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10 }}
         className="space-y-5 transition-all duration-300"
       >
-        {/* Hero banner */}
         <div
           className="rounded-3xl p-6 sm:p-8 relative overflow-hidden"
           style={{ background: 'linear-gradient(135deg, #FF6B35 0%, #F59E0B 60%, #FBBF24 100%)' }}
@@ -64,7 +63,6 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
           </div>
         </div>
 
-        {/* Stats row */}
         <div className="grid grid-cols-3 gap-3">
           {[
             { icon: '📋', value: schemes.length, label: tr(language, { en: 'Schemes', hi: 'योजनाएं', pa: 'ਯੋਜਨਾਵਾਂ', gu: 'યોજનાઓ' }), color: '#7C3AED' },
@@ -85,10 +83,10 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
           ))}
         </div>
 
-        {/* Schemes + Quick chat */}
+        <InsightsPanel language={language} profile={profile} setProfile={setProfile} setActiveTab={setActiveTab} />
+
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
 
-          {/* Schemes list */}
           <div className="rounded-3xl p-5" style={{ background: 'white', border: '1px solid #F0EDE8' }}>
             <div className="flex items-center justify-between mb-4">
               <h3 className="font-black text-gray-800 flex items-center gap-2">
@@ -105,7 +103,6 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
             <SchemeList schemes={schemes} isLoading={isLoadingSchemes} language={language} profile={profile} />
           </div>
 
-          {/* Quick chat widget */}
           <div
             className="rounded-3xl p-5 flex flex-col"
             style={{ background: 'white', border: '1px solid #F0EDE8', minHeight: 400 }}
@@ -159,7 +156,6 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
               <div ref={chat.chatEndRef} />
             </div>
 
-            {/* Inline input */}
             <div className="relative">
               <input
                 value={chat.inputText}

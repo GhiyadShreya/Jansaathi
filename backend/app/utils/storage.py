@@ -40,7 +40,6 @@ def save_profile(profile: Dict, user_id: str = "default") -> None:
 def get_notifications() -> list:
     data = _read_file("notifications.json")
     if data is None:
-        # Seed with demo notifications
         demo = [
             {"id": "n1", "title": "PM-Kisan Installment Released!", "body": "The 16th installment has been released.", "type": "scheme", "timestamp": "2 hours ago", "read": False},
             {"id": "n2", "title": "New Scholarship for Students", "body": "Post-Matric scholarship applications open for 2024-25.", "type": "reminder", "timestamp": "1 day ago", "read": False},
@@ -62,5 +61,5 @@ def get_chat_history(user_id: str = "default") -> list:
 
 def save_chat_history(history: list, user_id: str = "default") -> None:
     data = _read_file("chat_history.json") or {}
-    data[user_id] = history[-50:]  # keep last 50
+    data[user_id] = history[-50:]
     _write_file("chat_history.json", data)

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="none">
+<defs><linearGradient id="g" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#FF6B35"/><stop offset="100%" stop-color="#F59E0B"/></linearGradient></defs>
+<rect width="48" height="48" rx="13" fill="url(#g)"/>
+<circle cx="24" cy="18" r="8" fill="none" stroke="white" stroke-width="1.5" opacity="0.6"/>
+<circle cx="24" cy="18" r="2" fill="white" opacity="0.8"/>
+<line x1="26.50" y1="18.00" x2="31.00" y2="18.00" stroke="white" stroke-width="0.8" opacity="0.6"/><line x1="26.17" y1="19.25" x2="30.06" y2="21.50" stroke="white" stroke-width="0.8" opacity="0.6"/><line x1="25.25" y1="20.17" x2="27.50" y2="24.06" stroke="white" stroke-width="0.8" opacity="0.6"/><line x1="24.00" y1="20.50" x2="24.00" y2="25.00" stroke="white" stroke-width="0.8" opacity="0.6"/><line x1="22.75" y1="20.17" x2="20.50" y2="24.06" stroke="white" stroke-width="0.8" opacity="0.6"/><line x1="21.83" y1="19.25" x2="17.94" y2="21.50" stroke="white" stroke-width="0.8" opacity="0.6"/><line x1="21.50" y1="18.00" x2="17.00" y2="18.00" stroke="white" stroke-width="0.8" opacity="0.6"/><line x1="21.83" y1="16.75" x2="17.94" y2="14.50" stroke="white" stroke-width="0.8" opacity="0.6"/><line x1="22.75" y1="15.83" x2="20.50" y2="11.94" stroke="white" stroke-width="0.8" opacity="0.6"/><line x1="24.00" y1="15.50" x2="24.00" y2="11.00" stroke="white" stroke-width="0.8" opacity="0.6"/><line x1="25.25" y1="15.83" x2="27.50" y2="11.94" stroke="white" stroke-width="0.8" opacity="0.6"/><line x1="26.17" y1="16.75" x2="30.06" y2="14.50" stroke="white" stroke-width="0.8" opacity="0.6"/>
+<path d="M14 32 C14 28 17 26 20 26 L26 26 C28 26 30 24 30 22 L30 20 C30 19 31 18 32 18 L34 18 C35 18 36 19 36 20 L36 28 C36 32 33 36 28 36 L18 36 C15.8 36 14 34.2 14 32 Z" fill="white" opacity="0.9"/>
+<path d="M14 32 L14 36 L18 36" stroke="white" stroke-width="1.5" fill="none" stroke-linecap="round"/>
+</svg>

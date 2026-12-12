@@ -1,51 +1,33 @@
 /**
- * AvatarCanvas.tsx
- * The 3D avatar (React Three Fiber), loaded on demand by GLBAvatar.tsx so Three.js is
- * only downloaded when an avatar is actually shown (not at all in low-data mode).
- *
- * Built the way wass08's r3f-virtual-girlfriend does it (same Ready Player Me rig and
- * animation clips, public/avatar-animations.glb, taken from that project):
- *
- * LIP-SYNC: every frame the avatar reads the playing audio's clock (AudioContext
- * currentTime), finds the mouth cue active at that moment, lerps that viseme morph
- * towards 1 (speed 0.2) and every other viseme towards 0 (speed 0.1). The overlap
- * between the rising and falling shapes is what makes it read as speech rather than
- * a mouth snapping between poses. Cues come from Rhubarb on the backend when
- * available, otherwise from the audio in the browser (utils/visemes.ts).
- *
- * BODY: an AnimationMixer plays "Idle", and one of the "Talking_*" clips while she
- * speaks (a different one each loop). FACE: expression presets per mood + blinking.
+ * 3D avatar (React Three Fiber), lazy-loaded by GLBAvatar so Three.js is only fetched when shown.
+ * Rig and animation clips follow wass08's r3f-virtual-girlfriend. Lip-sync is driven by the
+ * AudioContext clock; mouth cues come from Rhubarb (backend) or utils/visemes.ts.
  */
-
-import React, { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import React, { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import { isLowEndDevice, usePageVisible } from '../utils/lowData';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
-import { buildVisemesFromAudio, calmTrack, VisemeTrack } from '../utils/visemes';
+import { buildVisemesFromAudio, calmTrack, ENVELOPE_STEP_MS, loudnessEnvelope, VisemeTrack } from '../utils/visemes';
 import { getAudioContext, resumeAudio } from '../utils/audioContext';
 import type { SpeechMood } from '../services/tts';
-import { AVATAR_GLB_URL, type CameraView, type GLBAvatarHandle, type GLBAvatarProps } from './GLBAvatar';
+import { AVATAR_ANIMATIONS_URL, AVATAR_GLB_URL, type CameraView, type GLBAvatarHandle, type GLBAvatarProps } from './GLBAvatar';
 
 interface Speech {
   source: AudioBufferSourceNode;
   startAt: number;   // AudioContext time when the audio starts
   duration: number;  // seconds
   track: VisemeTrack;
+  envelope: Float32Array;
   cue: number;       // index of the current viseme (advances as audio plays)
   mood?: SpeechMood;
 }
 
-/** Idle + talking body animations (Mixamo clips on the Ready Player Me rig). */
-export const AVATAR_ANIMATIONS_URL = '/avatar-animations.glb';
 // Only Talking_0: Talking_1 and Talking_2 swing the hands behind the back (measured: up to
 // 14 and 20 cm behind the chest), which looked strange. Variety comes from random start points.
 const TALKING_CLIPS = ['Talking_0'];
-
-// ---------------------------------------------------------------------------
-// Loading (one download each, a skinned clone per avatar on screen)
-// ---------------------------------------------------------------------------
 
 const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
 const sceneCache = new Map<string, Promise<THREE.Object3D>>();
@@ -94,21 +76,24 @@ function loadClips(): Promise<THREE.AnimationClip[]> {
   return clipsPromise;
 }
 
-// ---------------------------------------------------------------------------
-// Face: visemes, expressions, blinking
-// ---------------------------------------------------------------------------
-
 const VISEMES = ['sil', 'PP', 'FF', 'TH', 'DD', 'kk', 'CH', 'SS', 'nn', 'RR', 'aa', 'E', 'I', 'O', 'U'];
 /**
- * How far each mouth shape goes. This model's visemes at full strength open the jaw wide
- * and show all the teeth, which looks exaggerated in normal speech, so they stay partial.
+ * Lip shapes stay light: how far the mouth opens comes from the audio's loudness (jawOpen),
+ * which is always in sync, while the viseme only adds the lip form (rounded, wide, closed).
  */
 const VISEME_WEIGHT: Record<string, number> = {
-  PP: 0.8, FF: 0.65, TH: 0.5, DD: 0.5, kk: 0.45, CH: 0.55, SS: 0.45, nn: 0.45, RR: 0.5,
-  aa: 0.75, E: 0.62, I: 0.55, O: 0.7, U: 0.62, sil: 0,
+  PP: 0.6, FF: 0.4, TH: 0.3, DD: 0.3, kk: 0.25, CH: 0.35, SS: 0.3, nn: 0.25, RR: 0.3,
+  aa: 0.35, E: 0.35, I: 0.3, O: 0.45, U: 0.45, sil: 0,
 };
+const JAW_MAX = 0.3;
+/** The mouth moves slightly before the sound, as in real speech. */
+const MOUTH_LEAD_MS = 40;
+/** Tracks timed from the text are already clean; smoothing would merge real short sounds. */
+const prepareTrack = (track: VisemeTrack) => (track.source === 'alignment' ? track : calmTrack(track));
+const SILENCE_LEVEL = 0.1;
+/** Lips can only close if the jaw does: m/p/b almost shut it, f/v half. */
+const JAW_FOR_SHAPE: Record<string, number> = { PP: 0.15, FF: 0.5 };
 
-/** Morph-target weights per mood (smile/sad from the reference's tuned presets). Others relax to 0. */
 const EXPRESSIONS: Record<string, Record<string, number>> = {
   neutral: { mouthSmileLeft: 0.12, mouthSmileRight: 0.12 },
   happy: {
@@ -133,7 +118,6 @@ const EXPRESSION_KEYS = Array.from(new Set(Object.values(EXPRESSIONS).flatMap(Ob
 const ease = (rate: number, dt: number) => 1 - Math.pow(1 - rate, dt * 60);
 
 interface Morphs {
-  /** For each morph name, every (mesh, index) that has it (head, teeth, eyes…). */
   targets: Map<string, { influences: number[]; index: number }[]>;
 }
 
@@ -158,10 +142,6 @@ function lerpMorph(m: Morphs, name: string, target: number, k: number) {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Fallback pose when the animation file can't load: arms down from the T-pose
-// ---------------------------------------------------------------------------
-
 function lowerArms(model: THREE.Object3D) {
   const a = new THREE.Vector3(), b = new THREE.Vector3();
   const q = new THREE.Quaternion(), qw = new THREE.Quaternion(), qp = new THREE.Quaternion();
@@ -183,32 +163,101 @@ function lowerArms(model: THREE.Object3D) {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Indian styling added in code: a bindi and a dupatta, fitted to the body by raycasting
-// (the outfit textures themselves are repainted as a kurti in the GLB, see tools/avatar/)
-// ---------------------------------------------------------------------------
-
 /** Point on the front surface of `meshes` at (x, y), or null. Works in the bind pose. */
 function frontSurface(meshes: THREE.Object3D[], x: number, y: number, z0: number): THREE.Vector3 | null {
   const ray = new THREE.Raycaster(new THREE.Vector3(x, y, z0 + 1), new THREE.Vector3(0, 0, -1));
   return ray.intersectObjects(meshes, false)[0]?.point ?? null;
 }
 
-function dupattaTexture(): THREE.Texture {
-  const c = document.createElement('canvas');
-  c.width = 64; c.height = 256;
-  const g = c.getContext('2d')!;
-  g.fillStyle = '#f6a21a'; g.fillRect(0, 0, 64, 256);              // saffron chiffon
-  g.fillStyle = '#d4a017'; g.fillRect(0, 0, 8, 256); g.fillRect(56, 0, 8, 256); // gold borders
-  g.fillStyle = '#8b1538'; g.fillRect(8, 0, 3, 256); g.fillRect(53, 0, 3, 256);
-  g.fillStyle = '#ffe08a';
-  for (let y = 10; y < 256; y += 22) for (const x of [22, 42]) { g.beginPath(); g.arc(x, y + (x === 42 ? 11 : 0), 2.2, 0, 7); g.fill(); }
+function backSurface(meshes: THREE.Object3D[], x: number, y: number, z0: number): THREE.Vector3 | null {
+  const ray = new THREE.Raycaster(new THREE.Vector3(x, y, z0 - 1), new THREE.Vector3(0, 0, 1));
+  return ray.intersectObjects(meshes, false)[0]?.point ?? null;
+}
+
+function topSurface(meshes: THREE.Object3D[], x: number, z: number, y0: number): THREE.Vector3 | null {
+  const ray = new THREE.Raycaster(new THREE.Vector3(x, y0 + 1, z), new THREE.Vector3(0, -1, 0));
+  return ray.intersectObjects(meshes, false)[0]?.point ?? null;
+}
+
+/** Saree colours: red silk printed with gold paisleys, gold zari border with a green line. */
+const SAREE = { base: '#a3122a', motif: '#d9a441', motifLight: '#f2d27e', border: '#d6a848', line: '#1f6f4a' };
+
+function paisley(g: CanvasRenderingContext2D, x: number, y: number, s: number, turn: number) {
+  g.save();
+  g.translate(x, y); g.rotate(turn);
+  g.fillStyle = SAREE.motif;
+  g.beginPath();
+  g.moveTo(0, -1.5 * s);
+  g.bezierCurveTo(0.95 * s, -0.7 * s, 0.85 * s, 0.9 * s, 0, 0.9 * s);
+  g.bezierCurveTo(-0.85 * s, 0.9 * s, -0.75 * s, -0.2 * s, 0, -1.5 * s);
+  g.fill();
+  g.fillStyle = SAREE.base;
+  g.beginPath(); g.arc(0, 0.15 * s, 0.42 * s, 0, 7); g.fill();
+  g.fillStyle = SAREE.motifLight;
+  g.beginPath(); g.arc(0, 0.15 * s, 0.2 * s, 0, 7); g.fill();
+  g.restore();
+}
+
+/** All-over print: staggered paisleys with small three-dot florets between them. */
+function paintPrint(g: CanvasRenderingContext2D, w: number, h: number) {
+  g.fillStyle = SAREE.base; g.fillRect(0, 0, w, h);
+  const cell = 64;
+  for (let row = 0, y = 0; y < h + cell; row++, y += cell) {
+    for (let x = row % 2 ? cell / 2 : 0; x < w + cell; x += cell) {
+      paisley(g, x, y, 11, row % 2 ? 0.7 : -0.7);
+      g.fillStyle = SAREE.motifLight;
+      for (const [dx, dy] of [[0, -3], [-3, 2], [3, 2]]) { g.beginPath(); g.arc(x + cell / 2 + dx, y + cell / 2 + dy, 1.8, 0, 7); g.fill(); }
+    }
+  }
+}
+
+function zari(g: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, lineAtStart: boolean, vertical: boolean) {
+  g.fillStyle = SAREE.border; g.fillRect(x, y, w, h);
+  g.fillStyle = SAREE.line;
+  const t = Math.max(3, (vertical ? w : h) * 0.12);
+  if (vertical) g.fillRect(lineAtStart ? x : x + w - t, y, t, h);
+  else g.fillRect(x, lineAtStart ? y : y + h - t, w, t);
+  g.fillStyle = SAREE.base;
+  const step = 14;
+  for (let k = step / 2; k < (vertical ? h : w); k += step) {
+    g.beginPath();
+    if (vertical) g.arc(x + w / 2 + (lineAtStart ? t / 2 : -t / 2), y + k, 2.2, 0, 7);
+    else g.arc(x + k, y + h / 2 + (lineAtStart ? t / 2 : -t / 2), 2.2, 0, 7);
+    g.fill();
+  }
+}
+
+function canvasTexture(c: HTMLCanvasElement, repeatU: number, repeatV: number): THREE.Texture {
   const t = new THREE.CanvasTexture(c);
-  t.wrapT = THREE.RepeatWrapping; t.repeat.set(1, 3); t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = THREE.RepeatWrapping; t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(repeatU, repeatV); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
   return t;
 }
 
-/** A flat ribbon following `path` (world space), `width` wide, facing roughly +z. */
+/** Pallu fabric: the print with a zari border down both long edges. */
+function palluTexture(): THREE.Texture {
+  const c = document.createElement('canvas');
+  c.width = 256; c.height = 512;
+  const g = c.getContext('2d')!;
+  paintPrint(g, 256, 512);
+  zari(g, 0, 0, 40, 512, false, true);
+  zari(g, 216, 0, 40, 512, true, true);
+  return canvasTexture(c, 1, 2);
+}
+
+/**
+ * Skirt fabric (u around the body, repeated 3 times; v from waist to hem, once). Twice as tall as
+ * wide, so the print keeps its shape on a skirt about as long as a third of its girth x 2.
+ */
+function skirtTexture(): THREE.Texture {
+  const c = document.createElement('canvas');
+  c.width = 512; c.height = 1024;
+  const g = c.getContext('2d')!;
+  paintPrint(g, 512, 1024);
+  zari(g, 0, 960, 512, 64, true, false);
+  return canvasTexture(c, 3, 1);
+}
+
 function ribbon(path: THREE.Vector3[], width: number): THREE.BufferGeometry {
   const curve = new THREE.CatmullRomCurve3(path);
   const n = 40, pos: number[] = [], uv: number[] = [], idx: number[] = [];
@@ -216,7 +265,7 @@ function ribbon(path: THREE.Vector3[], width: number): THREE.BufferGeometry {
   for (let i = 0; i <= n; i++) {
     const t = i / n;
     const p = curve.getPoint(t), tan = curve.getTangent(t);
-    side.set(0, 0, 1).cross(tan);                       // across the ribbon
+    side.set(0, 0, 1).cross(tan);
     if (side.lengthSq() < 1e-6) side.set(1, 0, 0);
     side.normalize().multiplyScalar(width / 2);
     pos.push(p.x - side.x, p.y - side.y, p.z - side.z, p.x + side.x, p.y + side.y, p.z + side.z);
@@ -237,7 +286,7 @@ function ribbon(path: THREE.Vector3[], width: number): THREE.BufferGeometry {
  */
 function skinLike(geo: THREE.BufferGeometry, like: THREE.SkinnedMesh, mat: THREE.Material): THREE.SkinnedMesh {
   like.updateWorldMatrix(true, false);
-  geo.applyMatrix4(like.matrixWorld.clone().invert());   // into the kurti's own space
+  geo.applyMatrix4(like.matrixWorld.clone().invert());
   geo.computeVertexNormals();
   const src = like.geometry.attributes;
   const srcPos = src.position, srcIdx = src.skinIndex, srcW = src.skinWeight;
@@ -266,21 +315,120 @@ function skinLike(geo: THREE.BufferGeometry, like: THREE.SkinnedMesh, mat: THREE
   return mesh;
 }
 
-/** Adds `obj` (built in world space) as a child of `bone`, keeping its world placement. */
 function attach(bone: THREE.Object3D, obj: THREE.Object3D) {
   bone.updateWorldMatrix(true, false);
   obj.applyMatrix4(bone.matrixWorld.clone().invert());
   bone.add(obj);
 }
 
-function addIndianStyling(model: THREE.Object3D) {
+/**
+ * The saree's lower drape: a skirt from the waist to just above the ankles, fitted around the
+ * legs at every height, hanging straight from the widest point, flaring a little and pleated at
+ * the front. It moves with the hips.
+ */
+function addSareeSkirt(get: (n: string) => THREE.Object3D | undefined, wp: (o: THREE.Object3D) => THREE.Vector3) {
+  const hips = get('Hips'), lf = get('LeftFoot'), rf = get('RightFoot'), lu = get('LeftUpLeg'), ru = get('RightUpLeg');
+  const trousers = get('Wolf3D_Outfit_Bottom') as THREE.SkinnedMesh | undefined;
+  const blouse = get('Wolf3D_Outfit_Top');
+  if (!hips || !lf || !rf || !lu || !ru || !trousers?.isSkinnedMesh) return;
+  const hp = wp(hips);
+  // Starts just under the blouse's hem, so the blouse overlaps it like a tucked-in saree.
+  const blouseHem = blouse ? new THREE.Box3().setFromObject(blouse).min.y : hp.y;
+  const waistY = blouseHem + 0.03, hemY = Math.min(wp(lf).y, wp(rf).y) - 0.03;  // falls over the shoes
+  const RINGS = 30, SEG = 96, MARGIN = 0.012, P = 2.6;
+
+  // Widest extent of the trousers at each ring's height, from their vertices (one pass; casting
+  // rays at a skinned mesh re-skins it per ray and froze slower devices for seconds).
+  const span = waistY - hemY;
+  const lo = Array<number>(RINGS + 1).fill(Infinity), hi = Array<number>(RINGS + 1).fill(-Infinity);
+  const back = Array<number>(RINGS + 1).fill(Infinity), front = Array<number>(RINGS + 1).fill(-Infinity);
+  const v = new THREE.Vector3();
+  trousers.updateWorldMatrix(true, false);
+  const trouserVerts = trousers.geometry.attributes.position.count;
+  for (let k = 0; k < trouserVerts; k++) {
+    trousers.getVertexPosition(k, v).applyMatrix4(trousers.matrixWorld);
+    const i = Math.round(((waistY - v.y) / span) * RINGS);
+    if (i < 0 || i > RINGS || Math.abs(v.x - hp.x) > 0.3) continue;
+    lo[i] = Math.min(lo[i], v.x); hi[i] = Math.max(hi[i], v.x);
+    back[i] = Math.min(back[i], v.z); front[i] = Math.max(front[i], v.z);
+  }
+  const rx: number[] = [], rz: number[] = [], cz: number[] = [];
+  for (let i = 0; i <= RINGS; i++) {
+    if (!Number.isFinite(lo[i])) {
+      rx.push(rx[i - 1] ?? 0.16); rz.push(rz[i - 1] ?? 0.12); cz.push(cz[i - 1] ?? hp.z);
+      continue;
+    }
+    rx.push(Math.max(hi[i] - hp.x, hp.x - lo[i]) + MARGIN);
+    rz.push((front[i] - back[i]) / 2 + MARGIN);
+    cz.push((front[i] + back[i]) / 2);
+  }
+  for (let i = 0; i <= RINGS; i++) {
+    rz[i] = Math.max(rz[i], rx[i] * 0.6);  // a waist is round, never a flat slit
+    if (i > 0) { rx[i] = Math.max(rx[i], rx[i - 1]); rz[i] = Math.max(rz[i], rz[i - 1]); }
+  }
+
+  const pos: number[] = [], uv: number[] = [], idx: number[] = [];
+  for (let i = 0; i <= RINGS; i++) {
+    const t = i / RINGS, y = waistY + (hemY - waistY) * t;
+    const flare = 0.025 * t * t;
+    for (let j = 0; j <= SEG; j++) {
+      const th = (j / SEG) * Math.PI * 2;
+      const s = Math.sin(th), c = Math.cos(th);
+      const r = 1 / Math.pow(Math.pow(Math.abs(s) / (rx[i] + flare), P) + Math.pow(Math.abs(c) / (rz[i] + flare), P), 1 / P);
+      const fromFront = Math.min(th, Math.PI * 2 - th);
+      const pleat = fromFront < 0.55 ? 0.008 * (0.35 + 0.65 * t) * (1 - fromFront / 0.55) * (0.5 + 0.5 * Math.cos(th * 57)) : 0;
+      pos.push(hp.x + s * (r + pleat), y, cz[i] + c * (r + pleat));
+      uv.push(j / SEG, 1 - t);
+      if (i < RINGS && j < SEG) {
+        const a = i * (SEG + 1) + j, b = a + SEG + 1;
+        idx.push(a, b, a + 1, a + 1, b, b + 1);
+      }
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setIndex(idx);
+  trousers.updateWorldMatrix(true, false);
+  geo.applyMatrix4(trousers.matrixWorld.clone().invert());
+  geo.computeVertexNormals();
+  // Hips at the waist; towards the hem each side follows its own thigh, so a leg that steps
+  // forward moves the fabric instead of coming through it.
+  const bones = trousers.skeleton.bones;
+  const [bHips, bLeft, bRight] = [hips, lu, ru].map(b => bones.indexOf(b as THREE.Bone));
+  const leftSign = Math.sign(wp(lu).x - hp.x) || 1;
+  const count = pos.length / 3;
+  const skinIndex = new Uint16Array(count * 4), skinWeight = new Float32Array(count * 4);
+  for (let i = 0; i <= RINGS; i++) {
+    const t = i / RINGS;
+    const legPart = 0.85 * THREE.MathUtils.smoothstep(t, 0.05, 0.6);
+    for (let j = 0; j <= SEG; j++) {
+      const k = (i * (SEG + 1) + j) * 4;
+      const toLeft = THREE.MathUtils.clamp(0.5 + 0.75 * leftSign * Math.sin((j / SEG) * Math.PI * 2), 0, 1);
+      skinIndex.set([bHips, bLeft, bRight, 0], k);
+      skinWeight.set([1 - legPart, legPart * toLeft, legPart * (1 - toLeft), 0], k);
+    }
+  }
+  geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(skinIndex, 4));
+  geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(skinWeight, 4));
+  const skirt = new THREE.SkinnedMesh(geo, new THREE.MeshStandardMaterial({ map: skirtTexture(), side: THREE.DoubleSide, roughness: 0.55, metalness: 0.05 }));
+  skirt.position.copy(trousers.position); skirt.quaternion.copy(trousers.quaternion); skirt.scale.copy(trousers.scale);
+  skirt.frustumCulled = false;
+  skirt.name = 'Saathi_SareeSkirt';
+  trousers.parent!.add(skirt);
+  skirt.bind(trousers.skeleton, trousers.bindMatrix);
+  // Under a saree there are no trousers; left visible, a leg stepping forward shows through.
+  trousers.visible = false;
+}
+
+/** Bindi and the saree (pallu and skirt); the blouse itself is repainted in the GLB (tools/avatar/). */
+function addUniform(model: THREE.Object3D) {
   model.updateWorldMatrix(true, true);
   const get = (n: string) => model.getObjectByName(n);
   const head = get('Head'), eye = get('LeftEye'), spine = get('Spine2'), neck = get('Neck');
   const meshes = (names: string[]) => names.map(get).filter(Boolean) as THREE.Object3D[];
   const wp = (o: THREE.Object3D) => o.getWorldPosition(new THREE.Vector3());
 
-  // Bindi: small red dot between the brows.
   const face = meshes(['Wolf3D_Head']);
   if (head && eye && face.length) {
     const h = wp(head), e = wp(eye);
@@ -293,44 +441,40 @@ function addIndianStyling(model: THREE.Object3D) {
     }
   }
 
-  // Dupatta: around the back of the neck, over both shoulders, hanging down the front.
+  // Pallu: from the right hip across the chest, over the left shoulder and down the back.
+  addSareeSkirt(get, wp);
   const torso = meshes(['Wolf3D_Outfit_Top', 'Wolf3D_Body']);
   const ls = get('LeftShoulder'), rs = get('RightShoulder'), hips = get('Hips');
   if (spine && neck && ls && rs && hips && torso.length) {
     const n = wp(neck), l = wp(ls), r = wp(rs), hp = wp(hips);
-    const strand = (sx: number) => {
-      const xs = [0.075, 0.09, 0.1, 0.105].map(v => n.x + sx * v);
-      const ys = [n.y - 0.07, n.y - 0.2, n.y - 0.36, hp.y - 0.02];
-      const front = xs.map((x, i) => {
-        const p = frontSurface(torso, x, ys[i], n.z);
-        return p ? p.add(new THREE.Vector3(0, 0, 0.024)) : new THREE.Vector3(x, ys[i], n.z + 0.12);
-      });
-      const shoulderX = sx > 0 ? Math.max(l.x, r.x) : Math.min(l.x, r.x);
-      return [
-        new THREE.Vector3(n.x + sx * 0.04, n.y - 0.03, n.z - 0.075),            // behind the neck
-        new THREE.Vector3(n.x + sx * 0.08, n.y - 0.005, n.z - 0.035),
-        new THREE.Vector3((n.x + shoulderX) / 2, n.y - 0.01, n.z + 0.03),      // over the shoulder
-        ...front,
-      ];
-    };
+    const toL = l.x - n.x, toR = r.x - n.x;
+    const out = (p: THREE.Vector3 | null, x: number, y: number, z: number, dz: number) =>
+      p ? p.add(new THREE.Vector3(0, 0, dz)) : new THREE.Vector3(x, y, z);
+    const front = (x: number, y: number) => out(frontSurface(torso, x, y, n.z), x, y, n.z + 0.12, 0.022);
+    const back = (x: number, y: number) => out(backSurface(torso, x, y, n.z), x, y, n.z - 0.12, -0.022);
+    const sx = n.x + toL * 0.95;
+    const shoulderTop = topSurface(torso, sx, n.z - 0.01, n.y);
+    const path = [
+      front(n.x + toR * 1.15, hp.y + 0.04),
+      front(n.x + toR * 0.45, n.y - 0.3),
+      front(n.x + toL * 0.55, n.y - 0.12),
+      shoulderTop ? shoulderTop.add(new THREE.Vector3(0, 0.02, 0)) : new THREE.Vector3(sx, n.y - 0.01, n.z - 0.01),
+      back(n.x + toL * 0.75, n.y - 0.16),
+      back(n.x + toL * 0.55, hp.y + 0.02),
+      back(n.x + toL * 0.45, hp.y - 0.22),
+    ];
     const mat = new THREE.MeshStandardMaterial({
-      map: dupattaTexture(), side: THREE.DoubleSide, roughness: 0.8,
-      // Drawn slightly in front of the kurti where they touch, so it never flickers under it.
+      map: palluTexture(), side: THREE.DoubleSide, roughness: 0.55, metalness: 0.05,
+      // Drawn slightly in front of the blouse where they touch, so it never flickers under it.
       polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4,
     });
     const top = get('Wolf3D_Outfit_Top') as THREE.SkinnedMesh | undefined;
-    for (const sx of [1, -1]) {
-      const geo = ribbon(strand(sx), 0.065);
-      const m = top?.isSkinnedMesh ? skinLike(geo, top, mat) : new THREE.Mesh(geo, mat);
-      m.name = 'Saathi_Dupatta';
-      if (!top?.isSkinnedMesh) attach(spine, m);
-    }
+    const geo = ribbon(path, 0.17);
+    const pallu = top?.isSkinnedMesh ? skinLike(geo, top, mat) : new THREE.Mesh(geo, mat);
+    pallu.name = 'Saathi_Pallu';
+    if (!top?.isSkinnedMesh) attach(spine, pallu);
   }
 }
-
-// ---------------------------------------------------------------------------
-// Body animation: Idle, and Talking_* while speaking
-// ---------------------------------------------------------------------------
 
 class Body {
   private mixer: THREE.AnimationMixer;
@@ -351,7 +495,7 @@ class Body {
       const clip = clips.find(c => c.name === name);
       if (!clip) continue;
       const a = this.mixer.clipAction(clip);
-      a.timeScale = 0.8;            // a bit slower: relaxed, not hurried
+      a.timeScale = 0.8;
       a.setEffectiveWeight(0).play();
       this.talks.push(a); this.weights.push(0);
     }
@@ -363,7 +507,6 @@ class Body {
     if (speaking) {
       this.quietFor = 0;
       if (!this.talking && this.talks.length) {
-        // A different gesture set for each new sentence/answer.
         this.talking = true;
         let next = Math.floor(Math.random() * this.talks.length);
         if (next === this.current && this.talks.length > 1) next = (next + 1) % this.talks.length;
@@ -376,7 +519,6 @@ class Body {
       if (this.quietFor > 0.35) this.talking = false;
     }
     // Talking gestures are mixed over the calm idle pose (weights always add up to 1).
-    // They ease in, and settle back to idle within about a second once she stops talking.
     let sum = 0;
     this.weights = this.weights.map((w, i) => {
       const target = this.talking && i === this.current ? TALK_WEIGHT * (1 - this.suppress) : 0;
@@ -392,18 +534,12 @@ class Body {
   dispose() { this.mixer.stopAllAction(); }
 }
 
-/** How much of the Talking clips shows over Idle while speaking (the rest is the calm idle pose). */
 const TALK_WEIGHT = 0.8;
-
-// ---------------------------------------------------------------------------
-// Namaste: palms joined in front of the chest (two-bone IK), blended over the animation
-// ---------------------------------------------------------------------------
 
 const NAMASTE_IN = 0.55, NAMASTE_HOLD = 1.8, NAMASTE_OUT = 0.7;
 const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3();
 const _qa = new THREE.Quaternion(), _qb = new THREE.Quaternion(), _qc = new THREE.Quaternion();
 
-/** Rotates `bone` (world space) so the direction to `childPos` points along `dir`. */
 function aimAt(bone: THREE.Object3D, childPos: THREE.Vector3, dir: THREE.Vector3) {
   bone.updateWorldMatrix(true, false);
   bone.getWorldPosition(_v1);
@@ -440,7 +576,6 @@ class Namaste {
 
   start() { if (this.sides.length === 2 && this.spine) this.t = 0; }
 
-  /** Current blend weight (0–1), smooth in and out. */
   private weight(): number {
     const t = this.t;
     if (t < 0) return 0;
@@ -460,7 +595,6 @@ class Namaste {
     const spine = this.spine!;
     spine.updateWorldMatrix(true, false);
     const chest = spine.getWorldPosition(new THREE.Vector3());
-    // Where the palms meet: in front of the chest, a little below it (in the body's frame).
     const bodyQ = spine.getWorldQuaternion(new THREE.Quaternion());
     const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(bodyQ);
     const up = new THREE.Vector3(0, 1, 0);
@@ -469,7 +603,7 @@ class Namaste {
 
     for (const s of this.sides) {
       const bones = [s.arm, s.fore, s.hand];
-      this.saved = bones.map(b => b.quaternion.clone());   // the animated pose
+      this.saved = bones.map(b => b.quaternion.clone());
       const shoulder = s.arm.getWorldPosition(new THREE.Vector3());
       // Each wrist sits a little to its own side of the meeting point (palm thickness).
       const wrist = meet.clone().addScaledVector(side, s.sign * 0.03).addScaledVector(up, -0.06);
@@ -485,7 +619,6 @@ class Namaste {
       const elbow = shoulder.clone().addScaledVector(dir, Math.cos(a) * s.upper).addScaledVector(pole, Math.sin(a) * s.upper);
       aimAt(s.arm, s.fore.getWorldPosition(new THREE.Vector3()), elbow.clone().sub(shoulder));
       aimAt(s.fore, s.hand.getWorldPosition(new THREE.Vector3()), wrist.clone().sub(elbow));
-      // Hand: fingers up (tilted slightly forward), then roll so the thumb points to the chest.
       aimAt(s.hand, s.finger.getWorldPosition(new THREE.Vector3()), up.clone().addScaledVector(fwd, 0.25));
       const handPos = s.hand.getWorldPosition(new THREE.Vector3());
       const axis = s.finger.getWorldPosition(new THREE.Vector3()).sub(handPos).normalize();
@@ -497,16 +630,11 @@ class Namaste {
       const hq = s.hand.getWorldQuaternion(new THREE.Quaternion());
       const pq = s.hand.parent!.getWorldQuaternion(new THREE.Quaternion());
       s.hand.quaternion.copy(pq.invert().multiply(roll.multiply(hq)));
-      // Blend from the animated pose to the namaste pose.
       bones.forEach((b, i) => b.quaternion.copy(this.saved[i].clone().slerp(b.quaternion, w)));
     }
     return w;
   }
 }
-
-// ---------------------------------------------------------------------------
-// Gaze: neck, head and eyes turned towards the camera (the user), on top of the animation
-// ---------------------------------------------------------------------------
 
 class Gaze {
   private parts: { bone: THREE.Object3D; fwd: THREE.Vector3; rest: THREE.Quaternion; weight: number; max: number }[] = [];
@@ -549,10 +677,6 @@ class Gaze {
 }
 const IDENTITY = new THREE.Quaternion();
 
-// ---------------------------------------------------------------------------
-// Camera framing: fit the wanted part of the body to the canvas, follow the head
-// ---------------------------------------------------------------------------
-
 /** Vertical extent (relative to the head bone) and width to keep in view, in metres. */
 const FRAMES: Record<CameraView, { top: number; bottom: number; width: number; fov: number }> = {
   head: { top: 0.24, bottom: -0.2, width: 0.36, fov: 22 },
@@ -562,11 +686,6 @@ const FRAMES: Record<CameraView, { top: number; bottom: number; width: number; f
 const MARGIN = 1.08;
 const _eyePos = new THREE.Vector3();
 
-// ---------------------------------------------------------------------------
-// Scene contents (inside <Canvas>)
-// ---------------------------------------------------------------------------
-
-/** Lines that open with a greeting get a namaste. */
 const GREETING = /^(नमस्ते|नमस्कार|નમસ્તે|નમસ્કાર|ਸਤ ਸ੍ਰੀ ਅਕਾਲ|ਨਮਸਤੇ|namaste|namaskar)/i;
 
 interface SceneProps {
@@ -596,45 +715,49 @@ function AvatarScene({ model, morphs, body, gaze, namaste, cameraView, speechRef
     const t = state.clock.elapsedTime;
     const speech = speechRef.current;
 
-    // --- Lip-sync: the cue active at the audio's current time ---
     let active: string | null = null;
     let speaking = false;
+    let level = 0;
     if (speech) {
       const ms = (getAudioContext().currentTime - speech.startAt) * 1000;
       if (ms > speech.duration * 1000 + 150) {
         speechRef.current = null;
       } else if (ms >= 0) {
         speaking = true;
+        const ahead = ms + MOUTH_LEAD_MS;
+        level = speech.envelope[Math.floor(ahead / ENVELOPE_STEP_MS)] ?? 0;
         const { visemes, vtimes, vdurations } = speech.track;
-        while (speech.cue < visemes.length && vtimes[speech.cue] + vdurations[speech.cue] < ms) speech.cue++;
-        if (speech.cue < visemes.length && vtimes[speech.cue] <= ms) active = visemes[speech.cue];
+        while (speech.cue < visemes.length && vtimes[speech.cue] + vdurations[speech.cue] < ahead) speech.cue++;
+        if (speech.cue < visemes.length && vtimes[speech.cue] <= ahead) active = visemes[speech.cue];
       }
     }
-    const kOn = ease(0.16, dt);
-    const kOff = ease(0.12, dt);
+    if (level < SILENCE_LEVEL) active = null;
+    const open = level < SILENCE_LEVEL ? 0 : Math.pow((level - SILENCE_LEVEL) / (1 - SILENCE_LEVEL), 0.7);
+    const jawTarget = open * JAW_MAX * (active ? JAW_FOR_SHAPE[active] ?? 1 : 1);
+    const jawNow = morphs.targets.get('jawOpen')?.[0];
+    const jawRising = jawNow ? jawTarget > jawNow.influences[jawNow.index] : true;
+    lerpMorph(morphs, 'jawOpen', jawTarget, ease(jawRising ? 0.5 : 0.3, dt));
+    const kOn = ease(0.35, dt);
+    const kOff = ease(0.25, dt);
     for (const v of VISEMES) {
-      lerpMorph(morphs, `viseme_${v}`, v === active ? (VISEME_WEIGHT[v] ?? 0.4) : 0, v === active ? kOn : kOff);
+      lerpMorph(morphs, `viseme_${v}`, v === active ? (VISEME_WEIGHT[v] ?? 0.3) : 0, v === active ? kOn : kOff);
     }
 
-    // --- Expression for the current mood ---
     const mood = (speaking && speech?.mood) || moodRef.current;
     const expression = EXPRESSIONS[mood] ?? EXPRESSIONS.neutral;
     const kExpr = ease(0.1, dt);
     for (const key of EXPRESSION_KEYS) lerpMorph(morphs, key, expression[key] ?? 0, kExpr);
 
-    // --- Blink: 200 ms, every 1–5 s ---
     const b = blink.current;
     if (t > b.next) { b.until = t + 0.2; b.next = t + 1 + Math.random() * 4; }
     const kBlink = ease(0.5, dt);
     lerpMorph(morphs, 'eyeBlinkLeft', t < b.until ? 1 : 0, kBlink);
     lerpMorph(morphs, 'eyeBlinkRight', t < b.until ? 1 : 0, kBlink);
 
-    // --- Body, then look at the user ---
     body.update(dt, speaking);
     body.suppress = namaste.update(dt);
     gaze.update(camera.position);
 
-    // --- Camera: fit the frame, gently following the head as the body moves ---
     if (head.current) {
       head.current.getWorldPosition(headPos.current);
       const f = FRAMES[cameraView];
@@ -670,10 +793,6 @@ function AvatarScene({ model, morphs, body, gaze, namaste, cameraView, speechRef
   );
 }
 
-// ---------------------------------------------------------------------------
-// Component
-// ---------------------------------------------------------------------------
-
 const AvatarCanvas = forwardRef<GLBAvatarHandle, GLBAvatarProps>(({
   glbUrl     = AVATAR_GLB_URL,
   mood       = 'neutral',
@@ -689,11 +808,11 @@ const AvatarCanvas = forwardRef<GLBAvatarHandle, GLBAvatarProps>(({
   const moodRef = useRef<string>(mood);
   const onReadyRef = useRef(onReady);
   onReadyRef.current = onReady;
+  const pageVisible = usePageVisible();
+  const lowEnd = useMemo(isLowEndDevice, []);
 
-  // A greeting gesture shows as a happy face; otherwise the mood the app asks for.
   moodRef.current = gesture === 'namaste' || gesture === 'wave' ? 'happy' : mood;
 
-  // The app asks for a namaste (greeting screens): fold hands once.
   useEffect(() => {
     if (gesture === 'namaste' && loaded) loaded.namaste.start();
   }, [gesture, loaded]);
@@ -704,7 +823,7 @@ const AvatarCanvas = forwardRef<GLBAvatarHandle, GLBAvatarProps>(({
     Promise.all([loadModel(glbUrl), loadClips()]).then(([model, clips]) => {
       if (cancelled) return;
       const morphs = collectMorphs(model);
-      try { addIndianStyling(model); } catch (err) { console.warn('[GLBAvatar] Styling skipped:', err); }
+      try { addUniform(model); } catch (err) { console.warn('[GLBAvatar] Styling skipped:', err); }
       body = new Body(model, clips);
       if (!body.hasClips) lowerArms(model);
       const gaze = new Gaze(model, body.hasClips);
@@ -736,7 +855,6 @@ const AvatarCanvas = forwardRef<GLBAvatarHandle, GLBAvatarProps>(({
       // Not ready (still loading or failed): let tts.ts play the audio normally instead.
       if (!loaded || loadError) return false;
       stop();
-      // Greets with folded hands when the line starts with a greeting.
       if (GREETING.test(text.trim())) loaded.namaste.start();
       const ctx = getAudioContext();
       void resumeAudio();
@@ -747,13 +865,14 @@ const AvatarCanvas = forwardRef<GLBAvatarHandle, GLBAvatarProps>(({
       source.start(startAt);
       const speech: Speech = {
         source, startAt, duration: audioBuffer.duration, cue: 0, mood: opts?.mood,
-        track: calmTrack(opts?.track ?? buildVisemesFromAudio(audioBuffer)),
+        track: prepareTrack(opts?.track ?? buildVisemesFromAudio(audioBuffer)),
+        envelope: loudnessEnvelope(audioBuffer),
       };
       source.onended = () => { if (speechRef.current === speech) speechRef.current = null; };
       speechRef.current = speech;
       // Rhubarb's mouth shapes arrived after the audio started: switch to them mid-clip.
       opts?.trackLater?.then(track => {
-        if (track && speechRef.current === speech) { speech.track = calmTrack(track); speech.cue = 0; }
+        if (track && speechRef.current === speech) { speech.track = prepareTrack(track); speech.cue = 0; }
       });
       return true;
     },
@@ -765,8 +884,9 @@ const AvatarCanvas = forwardRef<GLBAvatarHandle, GLBAvatarProps>(({
     <div className={`relative ${className}`} style={{ background: 'transparent', overflow: 'hidden', ...style }}>
       {loaded && (
         <Canvas
-          dpr={[1, 1.75]}
-          gl={{ alpha: true, antialias: true, powerPreference: 'low-power' }}
+          dpr={lowEnd ? 1 : [1, 1.5]}
+          frameloop={pageVisible ? 'always' : 'never'}
+          gl={{ alpha: true, antialias: !lowEnd, powerPreference: 'low-power' }}
           camera={{ fov: 30, near: 0.05, far: 50 }}
           style={{ width: '100%', height: '100%' }}
         >

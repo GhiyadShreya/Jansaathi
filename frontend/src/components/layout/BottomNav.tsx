@@ -45,7 +45,6 @@ export const BottomNav: React.FC<BottomNavProps> = ({
     );
   }
 
-  // Mobile fixed bottom nav
   return (
     <div className="lg:hidden fixed bottom-0 left-0 right-0 z-40 px-4 pb-4">
       <div

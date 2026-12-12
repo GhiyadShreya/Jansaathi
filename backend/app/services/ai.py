@@ -11,6 +11,7 @@ from typing import Any
 
 import httpx
 
+from app.services.eligibility import filter_schemes, prompt_note
 from app.services.reply_guard import FigureChecker, has_wrong_script, strip_wrong_script
 from app.services.scheme_reference import MYSCHEME_URL, reference_block
 from app.services.speech_text import spoken_text
@@ -24,6 +25,8 @@ GROQ_MODEL = os.getenv("GROQ_MODEL", "").strip() or "qwen/qwen3.8-27b"
 GROQ_FALLBACK_MODEL = os.getenv("GROQ_FALLBACK_MODEL", "openai/gpt-oss-120b").strip()
 OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
 OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "llama3.2")
+OLLAMA_KEEP_ALIVE = os.getenv("OLLAMA_KEEP_ALIVE", "30m")
+OLLAMA_TIMEOUT = float(os.getenv("OLLAMA_TIMEOUT", "45"))
 
 
 class GroqRateLimited(RuntimeError):
@@ -92,22 +95,41 @@ class AIKeyNotSet(RuntimeError):
     """No Groq key is configured and no Ollama server answered."""
 
 
-async def _call_ollama(system_prompt: str, user_message: str, json_mode: bool = False) -> str:
+async def _call_ollama(system_prompt, user_message, json_mode=False, max_tokens=400) -> str:
     payload: dict[str, Any] = {
-        "model": OLLAMA_MODEL,
-        "stream": False,
-        "messages": [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_message},
-        ],
+        "model": OLLAMA_MODEL, "stream": False, "keep_alive": OLLAMA_KEEP_ALIVE,
+        "options": {"temperature": 0, "num_predict": max_tokens},
+        "messages": [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_message}],
     }
     if json_mode:
         payload["format"] = "json"
-    async with httpx.AsyncClient(timeout=120) as client:
+    async with httpx.AsyncClient(timeout=OLLAMA_TIMEOUT) as client:
         resp = await client.post(f"{OLLAMA_BASE_URL}/api/chat", json=payload)
         resp.raise_for_status()
-        data = resp.json()
-        return data["message"]["content"].strip()
+        return resp.json()["message"]["content"].strip()
+
+
+async def warm_ollama() -> bool:
+    try:
+        async with httpx.AsyncClient(timeout=OLLAMA_TIMEOUT) as c:
+            ok = (await c.post(f"{OLLAMA_BASE_URL}/api/generate",
+                               json={"model": OLLAMA_MODEL, "keep_alive": OLLAMA_KEEP_ALIVE})).status_code == 200
+    except Exception:
+        ok = False
+    print(f"[AI] Local model {OLLAMA_MODEL} {'ready' if ok else 'not available (documents use rules only)'}.")
+    return ok
+
+
+class LocalModelUnavailable(RuntimeError):
+    pass
+
+
+async def call_local(system_prompt, user_message, json_mode=False, max_tokens=400) -> str:
+    """Documents go ONLY to the local model. No cloud fallback on purpose."""
+    try:
+        return await _call_ollama(system_prompt, user_message, json_mode, max_tokens)
+    except Exception as e:
+        raise LocalModelUnavailable(str(e)[:200]) from e
 
 
 async def _call_ai(
@@ -132,7 +154,7 @@ async def _call_ai(
                 print(f"Groq failed: {groq_error}. Falling back to Ollama...")
 
     try:
-        return await _call_ollama(system_prompt, user_message, json_mode)
+        return await _call_ollama(system_prompt, user_message, json_mode, max_tokens)
     except Exception as e:
         print(f"Ollama failed: {e}")
         if not GROQ_API_KEY:
@@ -161,6 +183,17 @@ _SPELLING_RULE = (
 )
 
 
+_PROFILE_FIELDS = (("Name", "name"), ("Age", "age"), ("Gender", "gender"), ("State", "state"),
+    ("Area", "residence"), ("Own income", "income"), ("Family income", "family_income"),
+    ("Occupation", "occupation"), ("Category", "category"), ("Marital status", "marital_status"),
+    ("Student", "student"), ("Person with disability", "disability"), ("Minority", "minority"),
+    ("Government employee", "govt_employee"))
+
+
+def profile_line(p: dict) -> str:
+    return ", ".join(f"{l}={p.get(k)}" for l, k in _PROFILE_FIELDS if p.get(k)) or "not given"
+
+
 def _chat_system_prompt(profile: dict, language: str) -> str:
     lang_instructions = {
         "en": "Respond in English.",
@@ -171,12 +204,8 @@ def _chat_system_prompt(profile: dict, language: str) -> str:
     return (
         "You are Saathi, a helpful Indian government schemes assistant.\n"
         f"{lang_instructions.get(language, 'Respond in English.')}\n"
-        f"User profile: Name={profile.get('name') or 'Unknown'}, "
-        f"Age={profile.get('age') or 'Unknown'}, "
-        f"State={profile.get('state') or 'Unknown'}, "
-        f"Income={profile.get('income') or 'Unknown'}, "
-        f"Occupation={profile.get('occupation') or 'Unknown'}, "
-        f"Category={profile.get('category') or 'Unknown'}.\n"
+        f"User profile: {profile_line(profile)}.\n"
+        f"{prompt_note(profile)}"
         "Provide concise, accurate, helpful answers about Indian government welfare schemes. "
         "Use simple language.\n\n"
         f"{reference_block(include_hindi=language == 'hi')}\n\n"
@@ -226,12 +255,13 @@ def _segments_rule(language: str) -> str:
         "Split the reply into 1 to 3 segments in reading order; each text is part of the reply and "
         "follows all the rules above (markdown allowed). Make the first segment one short sentence "
         "(a greeting or the gist): it is spoken while the rest is prepared.\n"
-        "say: what the avatar says aloud for that segment, like a friendly person talking, not "
-        "reading the screen. At most 2 short sentences per segment. Summarise lists (name the "
-        "schemes, skip the details shown on screen, e.g. 'details and links are on your screen'). "
-        "No links, no markdown, no symbols, no bullet points. Use only facts and numbers that are "
-        f"in that segment's text. {_SAY_RULES.get(language, _SAY_RULES['en'])} Phrases about the "
-        "screen ('details are on your screen') belong only in say, never in text.\n"
+        "say: what the avatar says aloud for that segment, like a friendly person explaining it "
+        "face to face. Explain everything in that segment's text: for each scheme say what it is, "
+        "who it is for and what the person gets, giving each scheme its own one or two simple "
+        "sentences. Leave out only "
+        "links, markdown, symbols and bullet points. Never say that details are on the screen. "
+        "Use only facts and numbers that are in that segment's text. "
+        f"{_SAY_RULES.get(language, _SAY_RULES['en'])}\n"
         "mood: one of neutral, happy, sad. Use happy for greetings and good news (for example the "
         "user is likely eligible), sad for sympathy (hardship, or not eligible), otherwise neutral."
     )
@@ -279,7 +309,9 @@ def _parse_segments(raw: str) -> list[dict[str, str]] | None:
 
 
 async def _ask_segments(base_prompt: str, message: str, language: str, temperature: float = 0.3) -> list[dict[str, str]]:
-    raw = await _call_ai(base_prompt + _segments_rule(language), message, temperature=temperature, json_mode=True)
+    # The spoken version roughly doubles the output, and Indic scripts cost more tokens.
+    raw = await _call_ai(base_prompt + _segments_rule(language), message, max_tokens=2048,
+                         temperature=temperature, json_mode=True)
     segments = _parse_segments(raw)
     if segments:
         return segments
@@ -327,7 +359,6 @@ async def get_chat_segments(message: str, profile: dict, language: str) -> list[
 
 
 async def get_chat_response(message: str, profile: dict, language: str) -> str:
-    """Plain-text reply (all segments joined)."""
     segments = await get_chat_segments(message, profile, language)
     return "\n\n".join(s["text"] for s in segments)
 
@@ -361,12 +392,10 @@ async def get_matched_schemes(profile: dict, language: str) -> list[dict]:
         f"{_SPELLING_RULE}"
     )
     user_message = (
-        f"Profile: Name={profile.get('name')}, Age={profile.get('age')}, "
-        f"State={profile.get('state')}, Income={profile.get('income')}, "
-        f"Occupation={profile.get('occupation')}, Category={profile.get('category')}, "
-        f"Gender={profile.get('gender')}, "
+        f"Profile: {profile_line(profile)}, "
         f"Documents={', '.join(profile.get('documents', [])) or 'None'}.\n"
         f"Language preference: {language}.\n"
+        f"{prompt_note(profile)}"
         "Return matched schemes as a JSON array."
     )
     raw = await _call_ai(system_prompt, user_message, max_tokens=2500)
@@ -389,39 +418,13 @@ async def get_matched_schemes(profile: dict, language: str) -> list[dict]:
                     if dropped:
                         print(f"[AI] Removed unverified figures from {scheme.get('title')}/{field}: {dropped}")
                     scheme[field] = text or _SEE_OFFICIAL.get(language, _SEE_OFFICIAL["en"])
+        parsed, blocked = filter_schemes(parsed, profile)
+        if blocked:
+            print(f"[AI] Eligibility rules removed: {blocked}")
+        for scheme in parsed:
             title = scheme.get("title")
             if isinstance(title, str):
                 # "e-Shram (e-Shram)" -> "e-Shram"
                 scheme["title"] = re.sub(r"^(.+?)\s*\(\s*\1\s*\)$", r"\1", title.strip())
         return parsed
     raise ValueError("Empty or invalid scheme list returned")
-
-
-async def verify_document(doc_name: str, scheme_title: str, language: str) -> dict[str, Any]:
-    default_reason_instruction = "The 'reason' in the JSON response must be in English."
-    lang_instructions = {
-        "en": "The 'reason' in the JSON response must be in English.",
-        "hi": "JSON प्रतिक्रिया में 'reason' फ़ील्ड हिंदी में होना चाहिए।",
-        "pa": "JSON ਜਵਾਬ ਵਿੱਚ 'reason' ਫੀਲਡ ਪੰਜਾਬੀ ਵਿੱਚ ਹੋਣੀ ਚਾਹੀਦੀ ਹੈ।",
-        "gu": "JSON પ્રતિસાદમાં 'reason' ફીલ્ડ ગુજરાતી ભાષામાં હોવી જોઈએ.",
-    }
-    system_prompt = (
-        "You are a document verification assistant for Indian government schemes.\n"
-        "Given a document name and a scheme name, determine if the document is valid or accepted for that scheme.\n"
-        "Be highly forgiving and inclusive. For example, 12th marksheet, 10th certificate, and fee receipt are valid for post-matric and educational scholarships.\n"
-        "Standard identity documents, income certificates, and caste certificates are valid for most welfare schemes.\n"
-        'Return ONLY valid JSON with exactly two fields: "valid" (boolean) and "reason" (string, 1 to 2 sentences).\n'
-        "No markdown and no extra text.\n"
-        f"{lang_instructions.get(language, default_reason_instruction)}"
-    )
-    user_message = (
-        f'Document: "{doc_name}"\n'
-        f'Scheme: "{scheme_title}"\n'
-        "Is this document accepted for this scheme? Return JSON."
-    )
-    raw = await _call_ai(system_prompt, user_message)
-    cleaned = raw.replace("```json", "").replace("```", "").strip()
-    result = json.loads(cleaned)
-    if isinstance(result.get("valid"), bool) and isinstance(result.get("reason"), str):
-        return result
-    raise ValueError("Unexpected response shape from the AI service")

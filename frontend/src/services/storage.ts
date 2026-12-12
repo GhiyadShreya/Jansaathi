@@ -23,12 +23,17 @@ export function createEmptyProfile(): UserProfile {
 }
 
 export const storage = {
+  /** The last profile on this device, so a returning user (or one offline) can carry on. */
   getProfile(): UserProfile {
-    return createEmptyProfile();
+    try {
+      const raw = localStorage.getItem(KEYS.PROFILE);
+      return raw ? { ...createEmptyProfile(), ...JSON.parse(raw) } : createEmptyProfile();
+    } catch { return createEmptyProfile(); }
   },
 
   saveProfile(profile: UserProfile): void {
-    localStorage.setItem(KEYS.PROFILE, JSON.stringify(profile));
+    if (!profile.name && !profile.age) return; // never overwrite a saved profile with an empty one
+    try { localStorage.setItem(KEYS.PROFILE, JSON.stringify(profile)); } catch { /* storage full or blocked */ }
   },
 
   clearProfile(): void {
@@ -60,7 +65,6 @@ export const storage = {
   },
 
   saveChatHistory(history: { role: 'user' | 'ai'; text: string }[]): void {
-    // Keep last 50 messages
     localStorage.setItem(KEYS.CHAT_HISTORY, JSON.stringify(history.slice(-50)));
   },
 

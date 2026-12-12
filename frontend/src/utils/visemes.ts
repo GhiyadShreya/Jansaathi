@@ -1,5 +1,4 @@
 /**
- * visemes.ts
  * Builds a viseme (mouth shape) timeline directly from TTS audio: the fallback when
  * the backend's Rhubarb data isn't available or doesn't arrive in time.
  * It works from the audio (loudness + zero-crossing rate), so it is
@@ -10,6 +9,8 @@ export interface VisemeTrack {
   visemes: string[];
   vtimes: number[];     // ms
   vdurations: number[]; // ms
+  /** 'alignment': timed from the text by the voice service, already clean; otherwise guessed. */
+  source?: string;
 }
 
 const FRAME_MS = 50;
@@ -120,10 +121,29 @@ export function buildVisemesFromAudio(buffer: AudioBuffer): VisemeTrack {
   return buildVisemesFromSamples(mixToMono(channels), buffer.sampleRate);
 }
 
+export const ENVELOPE_STEP_MS = 10;
+
+/** Loudness per 10 ms, 0..1 (normalised to the clip's 95th percentile); drives the jaw. */
+export function loudnessEnvelope(buffer: AudioBuffer): Float32Array {
+  const channels: Float32Array[] = [];
+  for (let c = 0; c < buffer.numberOfChannels; c++) channels.push(buffer.getChannelData(c));
+  const samples = mixToMono(channels);
+  const step = Math.max(1, Math.floor((buffer.sampleRate * ENVELOPE_STEP_MS) / 1000));
+  const env = new Float32Array(Math.ceil(samples.length / step));
+  for (let f = 0; f < env.length; f++) {
+    let sum = 0;
+    const end = Math.min(samples.length, (f + 1) * step);
+    for (let i = f * step; i < end; i++) sum += samples[i] * samples[i];
+    env[f] = Math.sqrt(sum / Math.max(1, end - f * step));
+  }
+  const ref = Array.from(env).sort((a, b) => a - b)[Math.floor(env.length * 0.95)] || 1e-6;
+  for (let f = 0; f < env.length; f++) env[f] = Math.min(1, env[f] / ref);
+  return env;
+}
+
 /** Cues shorter than this are merged into the previous one: no fluttering on tiny sounds. */
 const MIN_CUE_MS = 90;
 
-/** Merges very short and repeated cues so the mouth moves at a natural pace. */
 export function calmTrack(track: VisemeTrack): VisemeTrack {
   const out: VisemeTrack = { visemes: [], vtimes: [], vdurations: [] };
   for (let i = 0; i < track.visemes.length; i++) {
@@ -131,7 +151,7 @@ export function calmTrack(track: VisemeTrack): VisemeTrack {
     const last = out.visemes.length - 1;
     const touching = last >= 0 && t - (out.vtimes[last] + out.vdurations[last]) < 40;
     if (last >= 0 && touching && (out.visemes[last] === v || d < MIN_CUE_MS)) {
-      out.vdurations[last] = t + d - out.vtimes[last];   // extend the previous cue
+      out.vdurations[last] = t + d - out.vtimes[last];
       continue;
     }
     if (last >= 0 && touching && out.vdurations[last] < MIN_CUE_MS) {

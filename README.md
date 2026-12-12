@@ -193,7 +193,6 @@ flowchart TD
 | Groq — `openai/gpt-oss-120b` | ✅ Current | LLM for chat, scheme matching, document checks |
 | Ollama — Llama 3.2 | ✅ Optional | Local fallback when Groq is unavailable |
 | ElevenLabs (`eleven_v3`) | ✅ Current | Text-to-speech in Hindi, English, Gujarati and Punjabi |
-| Speakatoo | ✅ Optional | Alternative text-to-speech (`TTS_PROVIDER=speakatoo`) |
 | Wispr Flow | ✅ Optional | Speech-to-text for voice input (see *Voice pipeline* below) |
 | Web Speech API | ✅ Current | Fallback voice input and output |
 | Rhubarb Lip Sync | ✅ Optional | Mouth shapes for the avatar from the TTS audio |

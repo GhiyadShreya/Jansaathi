@@ -1,9 +1,14 @@
 import React, { useState } from 'react';
 import { motion } from 'motion/react';
 import { Scheme, Language, UserProfile } from '../types';
-import { ExternalLink, CheckCircle2, ChevronDown } from 'lucide-react';
+import { ExternalLink, CheckCircle2, ChevronDown, Volume2 } from 'lucide-react';
 import { DocumentChecklist } from './DocumentChecklist';
 import { tr } from '../utils/i18n';
+import { speak } from '../services/tts';
+import { EXPLAIN_LABEL, explainScheme } from '../utils/guideScripts';
+import { Highlight } from './ui/Highlight';
+import { useFormFill } from './FormFillModal';
+import { isFillable } from '../utils/officialForms';
 
 interface SchemeListProps {
   schemes: Scheme[];
@@ -101,6 +106,7 @@ function getColorKey(category: string): keyof typeof CATEGORY_COLORS {
 
 export const SchemeList: React.FC<SchemeListProps> = ({ schemes, isLoading, language, profile }) => {
   const [expanded, setExpanded] = useState<string | null>(null);
+  const openForm = useFormFill();
 
   if (isLoading) {
     return (
@@ -141,8 +147,8 @@ export const SchemeList: React.FC<SchemeListProps> = ({ schemes, isLoading, lang
         const isOpen = expanded === scheme.id;
 
         return (
+          <Highlight key={scheme.id} id={`scheme:${scheme.id}`}>
           <motion.div
-            key={scheme.id}
             initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ delay: i * 0.1 }}
@@ -172,6 +178,23 @@ export const SchemeList: React.FC<SchemeListProps> = ({ schemes, isLoading, lang
                 <p className="text-xs text-gray-500 mt-1 line-clamp-2">{displayScheme.description}</p>
               </div>
             </button>
+
+            <div className="px-4 pb-3 -mt-1 flex flex-wrap gap-2">
+              <Highlight id="explain" scroll={i === 0} className="inline-block">
+                <button
+                  onClick={() => speak(explainScheme(displayScheme, language), language)}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold text-orange-700 bg-orange-50 border border-orange-200 hover:bg-orange-100 transition-colors"
+                >
+                  <Volume2 size={13} /> {EXPLAIN_LABEL[language]}
+                </button>
+              </Highlight>
+              {isFillable(scheme.code) && (
+                <button onClick={() => openForm(scheme.code as 'PMJJBY' | 'PMSBY')}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold text-green-700 bg-green-50 border border-green-200 hover:bg-green-100 transition-colors">
+                  📝 {tr(language, { en: 'Fill form', hi: 'फ़ॉर्म भरें', pa: 'ਫ਼ਾਰਮ ਭਰੋ', gu: 'ફોર્મ ભરો' })}
+                </button>
+              )}
+            </div>
 
             <motion.div
               initial={false}
@@ -217,6 +240,7 @@ export const SchemeList: React.FC<SchemeListProps> = ({ schemes, isLoading, lang
               </div>
             </motion.div>
           </motion.div>
+          </Highlight>
         );
       })}
     </div>

@@ -1,39 +1,31 @@
-from fastapi import APIRouter, UploadFile, File, HTTPException
-from app.services import ocr_service, ai
-from app.models.models import VerifyRequest
+from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+
+from app.services import doc_check
+from app.services.documents import REQUIRED
+from app.services.scheme_reference import SCHEMES
 
 router = APIRouter()
 
-@router.post("/")
-async def verify_document_with_ai(request: VerifyRequest):
-    """
-    Accepts a document name and scheme, and uses the AI to verify
-    if the document is acceptable for the scheme.
-    """
-    try:
-        result = await ai.verify_document(
-            doc_name=request.doc_name,
-            scheme_title=request.scheme_title,
-            language=request.language.value,
-        )
-        return result
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"AI verification failed: {str(e)}")
+MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 
-@router.post("/ocr")
-async def ocr_verify_document(file: UploadFile = File(...)):
-    """
-    Accepts an image file, performs OCR, and returns the detected document type
-    and extracted text based on heuristics.
-    """
-    if not file.content_type.startswith("image/"):
-        raise HTTPException(status_code=400, detail="File must be an image.")
 
+@router.get("/schemes")
+async def schemes_with_documents():
+    """Every scheme in the reference with the documents it usually needs."""
+    return {"schemes": [{"code": code, "name": name, "doc_types": list(REQUIRED.get(code, ()))}
+                        for name, code, *_ in SCHEMES]}
+
+
+@router.post("/document")
+async def verify_document(file: UploadFile = File(...), scheme_title: str = Form(""), language: str = Form("en"),
+                          expected: str = Form("")):
+    data = await file.read()
+    if not ((file.content_type or "").startswith("image/") or doc_check.is_pdf(data)):
+        raise HTTPException(400, "Please upload a photo (JPG or PNG) or a PDF of the document.")
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise HTTPException(413, "File is too large (max 10 MB).")
     try:
-        contents = await file.read()
-        result = await ocr_service.verify_document_with_ocr(contents)
-        if not result["success"]:
-            raise HTTPException(status_code=500, detail=f"OCR processing failed: {result.get('error')}")
-        return result
+        return await doc_check.check(data, scheme_title, language, expected)
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"An error occurred: {str(e)}")
+        print(f"[DOC] Check failed: {e!r}")
+        raise HTTPException(500, "Could not read this document. Try another photo or PDF.")

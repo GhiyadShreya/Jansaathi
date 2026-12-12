@@ -1,11 +1,7 @@
-/**
- * api.ts - all backend communication lives here.
- * The frontend never calls Groq directly anymore.
- */
-
 import { UserProfile, Scheme, Language } from '../types';
 import { API_BASE_URL } from '../config/api';
 import type { SpeechSegment } from './tts';
+import { isOnline, OFFLINE_TEXT } from '../utils/online';
 
 const BASE_URL = API_BASE_URL;
 
@@ -39,6 +35,7 @@ export async function getChatReply(
   profile: UserProfile,
   language: Language,
 ): Promise<ChatReply> {
+  if (!isOnline()) return { reply: OFFLINE_TEXT.chat[language] };
   try {
     const data = await post<{ reply: string; segments?: SpeechSegment[] }>('/chat/', { message, profile, language });
     const segments = Array.isArray(data.segments)
@@ -54,15 +51,15 @@ export async function getChatReply(
           : 'AI key not set. Add GROQ_API_KEY to backend/.env to enable AI replies.',
       };
     }
-    return {
-      reply: language === 'hi'
-        ? 'क्षमा करें, अभी जवाब नहीं दे पा रहा। कृपया दोबारा कोशिश करें।'
-        : 'Sorry, I could not respond right now. Please try again.',
-    };
+    return { reply: ({
+      en: 'Sorry, I could not respond right now. Please try again.',
+      hi: 'क्षमा करें, अभी जवाब नहीं दे पा रही। कृपया दोबारा कोशिश करें।',
+      pa: 'ਮਾਫ਼ ਕਰਨਾ, ਮੈਂ ਹੁਣੇ ਜਵਾਬ ਨਹੀਂ ਦੇ ਸਕੀ। ਕਿਰਪਾ ਕਰਕੇ ਦੁਬਾਰਾ ਕੋਸ਼ਿਸ਼ ਕਰੋ।',
+      gu: 'માફ કરશો, હું અત્યારે જવાબ આપી શકી નથી. કૃપા કરીને ફરી પ્રયાસ કરો.',
+    } as Record<Language, string>)[language] };
   }
 }
 
-/** Plain-text reply, for callers that don't need segments. */
 export async function getChatResponse(message: string, profile: UserProfile, language: Language): Promise<string> {
   return (await getChatReply(message, profile, language)).reply;
 }
@@ -84,49 +81,30 @@ export async function getMatchedSchemes(
     const data = await post<{ schemes: Scheme[] }>('/schemes/match', { profile, language });
     return data.schemes;
   } catch (e) {
-    console.error('getMatchedSchemes error:', e);
-    try {
-      const fallback = await get<{ schemes: Scheme[] }>('/schemes/demo');
-      return fallback.schemes.slice(0, 3);
-    } catch {
-      return [];
-    }
+    console.warn('getMatchedSchemes: server unavailable, matching on this device.', e);
+    const { matchOnDevice } = await import('../utils/localMatch');
+    return matchOnDevice(profile, language);
   }
 }
 
-export async function verifyDocument(
-  doc_name: string,
-  scheme_title: string,
-  language: Language,
-): Promise<{ valid: boolean; reason: string }> {
+export type DocType = 'aadhaar' | 'pan' | 'income' | 'caste' | 'ration' | 'land' | 'bank' | 'birth' | 'marksheet' | 'unknown';
+export type Verdict = 'ok' | 'wrong_document' | 'not_needed' | 'unreadable' | 'invalid_aadhaar';
+export interface DocCheck {
+  doc_type: DocType; masked_id: string | null; expected: DocType | null; required: DocType[]; still_needed: DocType[];
+  verdict: Verdict; valid: boolean; checked_by: 'local-ai' | 'rules'; checksum_failed: boolean; problems: string[];
+}
+export async function checkDocumentPhoto(file: File, schemeTitle: string, language: Language, expected = ''): Promise<DocCheck | null> {
+  const form = new FormData();
+  form.append('file', file); form.append('scheme_title', schemeTitle); form.append('language', language);
+  form.append('expected', expected);
   try {
-    return await post<{ valid: boolean; reason: string }>('/verify/', { doc_name, scheme_title, language });
-  } catch (e) {
-    console.error('verifyDocument error:', e);
-    return {
-      valid: false,
-      reason: language === 'hi'
-        ? 'इस समय दस्तावेज़ सत्यापित नहीं हो सका। कृपया फिर से कोशिश करें।'
-        : 'Could not verify the document at this time. Please try again.',
-    };
-  }
+    const res = await fetch(`${BASE_URL}/verify/document`, { method: 'POST', body: form });
+    if (!res.ok) throw new Error(String(res.status));
+    return await res.json();
+  } catch (e) { console.error('checkDocumentPhoto', e); return null; }
 }
 
-export async function verifyDocumentOCR(
-  file: File
-): Promise<{ success: boolean; doc_type: 'aadhaar' | 'income' | 'unknown'; text: string; error?: string }> {
-  const formData = new FormData();
-  formData.append('file', file);
-
-  try {
-    const res = await fetch(`${BASE_URL}/verify/ocr`, {
-      method: 'POST',
-      body: formData,
-    });
-    if (!res.ok) throw new Error(`OCR verification failed (${res.status})`);
-    return res.json();
-  } catch (e) {
-    console.error('verifyDocumentOCR error:', e);
-    return { success: false, doc_type: 'unknown', text: '', error: 'Could not process the document.' };
-  }
+export interface VerifyScheme { code: string; name: string; doc_types: DocType[] }
+export async function getVerifySchemes(): Promise<VerifyScheme[]> {
+  try { return (await get<{ schemes: VerifyScheme[] }>('/verify/schemes')).schemes; } catch { return []; }
 }

@@ -2,6 +2,7 @@ import React from 'react';
 import { motion } from 'motion/react';
 import { UserProfile, STATES, Language } from '../types';
 import { Upload, X, Save } from 'lucide-react';
+import { Highlight } from './ui/Highlight';
 
 interface ProfileFormProps {
   profile: UserProfile;
@@ -101,7 +102,7 @@ const LABELS: Record<Language, Record<string, string>> = {
 const CATEGORIES: Record<Language, string[]> = {
   en: ['General', 'OBC', 'SC', 'ST', 'Minority', 'EWS'],
   hi: ['सामान्य', 'OBC', 'SC', 'ST', 'अल्पसंख्यक', 'EWS'],
-  pa: ['ਸਧਾਰਣ', 'OBC', 'SC', 'ST', 'ਘੱਟ ਗਿਣਤੀ', 'EWS'],
+  pa: ['ਜਨਰਲ', 'OBC', 'SC', 'ST', 'ਘੱਟ ਗਿਣਤੀ', 'EWS'],
   gu: ['સામાન્ય', 'OBC', 'SC', 'ST', 'લઘુમતી', 'EWS'],
 };
 
@@ -170,9 +171,9 @@ export const ProfileForm: React.FC<ProfileFormProps> = ({ profile, setProfile, o
         </motion.div>
       </div>
 
-      {/* Documents */}
       <motion.div custom={6} variants={fieldVariants} initial="hidden" animate="visible">
         <label className={labelClass}>📄 {L.documents}</label>
+        <Highlight id="profile-docs">
         <div className="flex flex-wrap gap-2 p-4 rounded-2xl border-2 border-dashed border-gray-200 bg-gray-50/50 min-h-16">
           {profile.documents.length === 0 && (
             <p className="text-sm text-gray-400 self-center">{L.noDoc}</p>
@@ -194,9 +195,9 @@ export const ProfileForm: React.FC<ProfileFormProps> = ({ profile, setProfile, o
             <input type="file" className="hidden" onChange={handleFileUpload} />
           </label>
         </div>
+        </Highlight>
       </motion.div>
 
-      {/* Save button */}
       <motion.button
         onClick={onSave}
         disabled={isSaving}

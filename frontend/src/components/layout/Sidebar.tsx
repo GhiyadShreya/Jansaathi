@@ -1,5 +1,5 @@
 import React from 'react';
-import { MessageSquare, ShieldCheck, LogOut } from 'lucide-react';
+import { MessageSquare, ShieldCheck } from 'lucide-react';
 import { Language, UserProfile, Notification, LANGUAGES } from '../../types';
 import { Avatar } from '../Avatar';
 import { PlayStopButton } from '../ui/PlayStopButton';
@@ -7,6 +7,8 @@ import { speak, stopSpeaking } from '../../services/tts';
 import { Tab } from '../../hooks/useAppState';
 import { getNotificationCopy } from '../../utils/notificationText';
 import { tr } from '../../utils/i18n';
+import { useMediaQuery } from '../../utils/lowData';
+import { RestartButton } from '../RestartButton';
 
 interface SidebarProps {
   language: Language;
@@ -26,10 +28,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
   language, profile, isSpeaking, isThinking, isRecording,
   notifications, unreadCount, setActiveTab,
   setShowNotifications, handleMarkRead, onRestartIntro,
-}) => (
+}) => {
+  const isWide = useMediaQuery('(min-width: 1024px)');
+  return (
   <aside className="hidden lg:flex flex-col gap-5 w-72 shrink-0">
 
-    {/* Avatar card */}
     <div
       className="rounded-3xl p-6 text-center relative overflow-hidden"
       style={{ background: 'linear-gradient(160deg, #FFF7ED 0%, #FFF0E8 60%, #F5F3FF 100%)', border: '1px solid #F0EDE8' }}
@@ -37,11 +40,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
       <div className="absolute -top-8 -right-8 w-32 h-32 rounded-full opacity-20"
         style={{ background: 'radial-gradient(circle, #FF6B35, transparent)' }} />
 
-      <Avatar
-        isSpeaking={isSpeaking}
-        mood={isThinking ? 'thinking' : isRecording ? 'listening' : 'neutral'}
-        language={language}
-      />
+      {isWide && (
+        <Avatar
+          isSpeaking={isSpeaking}
+          mood={isThinking ? 'thinking' : isRecording ? 'listening' : 'neutral'}
+          language={language}
+        />
+      )}
 
       <div className="mt-5">
         <h2 className="text-xl font-black text-gray-900" style={{ fontFamily: "'Baloo 2', 'Baloo Bhai 2', 'Baloo Paaji 2', cursive" }}>
@@ -80,7 +85,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
       </div>
     </div>
 
-    {/* Notifications preview */}
     <div className="rounded-3xl p-5" style={{ background: 'white', border: '1px solid #F0EDE8' }}>
       <div className="flex items-center justify-between mb-3">
         <h3 className="text-xs font-black uppercase tracking-wider text-gray-400">
@@ -108,14 +112,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       </div>
     </div>
 
-    {/* Restart intro */}
-    <button
-      onClick={onRestartIntro}
-      className="flex items-center gap-2 px-4 py-3 rounded-2xl text-xs font-bold transition-all hover:scale-105"
-      style={{ background: '#F5F0EB', color: '#9CA3AF' }}
-    >
-      <LogOut size={14} />
-      Restart Intro
-    </button>
+    <RestartButton language={language} onRestart={onRestartIntro} />
   </aside>
-);
+  );
+};
