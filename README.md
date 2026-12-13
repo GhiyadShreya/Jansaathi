@@ -8,7 +8,6 @@
 
 <br/>
 
-[![Video Demo](https://img.shields.io/badge/Video%20Demo-youtube.com%20-FF0000?style=for-the-badge&logo=youtube&logoColor=white)](https://youtu.be/qMgkCOT8kCQ)
 
 ![Version](https://img.shields.io/badge/version-1.0.0-orange?style=for-the-badge)
 ![React](https://img.shields.io/badge/React-19-61DAFB?style=for-the-badge&logo=react&logoColor=black)
@@ -18,13 +17,6 @@
 
 </div>
 
----
-
-## 🎬 Demo
-
-| | Link |
-|---|---|
-| 🎥 **Video Demo** | **[Watch on YouTube](https://youtu.be/qMgkCOT8kCQ)** |
 
 ---
 
