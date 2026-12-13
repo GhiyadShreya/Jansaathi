@@ -81,15 +81,32 @@ export async function getMatchedSchemes(
 }
 
 export type DocType = 'aadhaar' | 'pan' | 'income' | 'caste' | 'ration' | 'land' | 'bank' | 'birth' | 'marksheet' | 'unknown';
-type Verdict = 'ok' | 'wrong_document' | 'not_needed' | 'unreadable' | 'invalid_aadhaar';
+export type Verdict = 'ok' | 'incomplete' | 'wrong_document' | 'not_needed' | 'unreadable' | 'blurry' | 'dark' | 'invalid_aadhaar' | 'locked_pdf';
+/** Details read from a document (ID numbers are never returned, only masked). */
+export interface DocFields { name?: string; father?: string; birth?: string; gender?: string; state?: string }
+export interface DocMatch {
+  kind: 'profile' | 'document'; field: 'name' | 'father' | 'birth' | 'age' | 'gender' | 'state';
+  status: 'match' | 'partial' | 'mismatch'; value: string | number; other: string | number; other_doc?: DocType;
+}
 export interface DocCheck {
   doc_type: DocType; masked_id: string | null; expected: DocType | null; required: DocType[]; still_needed: DocType[];
   verdict: Verdict; valid: boolean; checked_by: 'local-ai' | 'rules'; checksum_failed: boolean; problems: string[];
+  /** verified: right document, details agree. attention: right document, but details missing or differing. */
+  status: 'verified' | 'attention' | 'rejected';
+  template: { matched: boolean; found: string[]; missing: string[] };
+  fields: DocFields;
+  checks: DocMatch[];
+  /** locked_pdf only: a password was given but did not open the PDF. */
+  wrong_password?: boolean;
 }
-export async function checkDocumentPhoto(file: File, schemeTitle: string, language: Language, expected = ''): Promise<DocCheck | null> {
+/** `others`: details read from the user's other documents, so this one is checked against them. */
+export async function checkDocumentPhoto(file: File, schemeTitle: string, expected: string, profile: UserProfile,
+  others: { doc_type: DocType; fields: DocFields }[], password = ''): Promise<DocCheck | null> {
   const form = new FormData();
-  form.append('file', file); form.append('scheme_title', schemeTitle); form.append('language', language);
-  form.append('expected', expected);
+  form.append('file', file); form.append('scheme_title', schemeTitle); form.append('expected', expected);
+  form.append('profile', JSON.stringify({ name: profile.name, age: profile.age, gender: profile.gender, state: profile.state }));
+  form.append('others', JSON.stringify(others));
+  if (password) form.append('password', password);  // only to open a locked PDF; never stored
   try {
     const res = await fetch(`${BASE_URL}/verify/document`, { method: 'POST', body: form });
     if (!res.ok) throw new Error(String(res.status));

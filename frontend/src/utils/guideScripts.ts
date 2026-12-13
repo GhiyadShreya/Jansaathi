@@ -100,10 +100,10 @@ const T = {
     pa: '{scheme} ਲਈ ਇੱਕ ਦਸਤਾਵੇਜ਼ ਚਾਹੀਦਾ ਹੈ: {docs}।', gu: '{scheme} માટે એક દસ્તાવેજ જોઈએ: {docs}.',
   },
   verifyFirst: {
-    en: "Let's start with the {doc}. Upload a photo or PDF in its box.",
-    hi: 'पहले {doc} से शुरू करते हैं। उसके बॉक्स में फ़ोटो या PDF अपलोड करें।',
-    pa: 'ਪਹਿਲਾਂ {doc} ਨਾਲ ਸ਼ੁਰੂ ਕਰਦੇ ਹਾਂ। ਉਸ ਦੇ ਬਾਕਸ ਵਿੱਚ ਫ਼ੋਟੋ ਜਾਂ PDF ਅਪਲੋਡ ਕਰੋ।',
-    gu: 'પહેલા {doc} થી શરૂ કરીએ. તેના બોક્સમાં ફોટો અથવા PDF અપલોડ કરો.',
+    en: "Let's start with the {doc}. Press the green Scan button to take its photo with the camera, I will guide you. If you already have a photo or PDF, press Upload.",
+    hi: 'पहले {doc} से शुरू करते हैं। कैमरे से फ़ोटो लेने के लिए हरा स्कैन बटन दबाएँ, मैं बताती जाऊँगी। अगर पहले से फ़ोटो या PDF है, तो अपलोड दबाएँ।',
+    pa: 'ਪਹਿਲਾਂ {doc} ਨਾਲ ਸ਼ੁਰੂ ਕਰਦੇ ਹਾਂ। ਕੈਮਰੇ ਨਾਲ ਫ਼ੋਟੋ ਲੈਣ ਲਈ ਹਰਾ ਸਕੈਨ ਬਟਨ ਦਬਾਓ, ਮੈਂ ਦੱਸਦੀ ਜਾਵਾਂਗੀ। ਜੇ ਪਹਿਲਾਂ ਤੋਂ ਫ਼ੋਟੋ ਜਾਂ PDF ਹੈ, ਤਾਂ ਅਪਲੋਡ ਦਬਾਓ।',
+    gu: 'પહેલા {doc} થી શરૂ કરીએ. કેમેરાથી ફોટો લેવા લીલું સ્કેન બટન દબાવો, હું સમજાવતી જઈશ. જો પહેલેથી ફોટો કે PDF હોય, તો અપલોડ દબાવો.',
   },
   verifyNext: {
     en: 'Next, upload the {doc}.', hi: 'अब {doc} अपलोड करें।', pa: 'ਹੁਣ {doc} ਅਪਲੋਡ ਕਰੋ।', gu: 'હવે {doc} અપલોડ કરો.',
