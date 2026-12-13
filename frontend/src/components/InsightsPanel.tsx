@@ -70,7 +70,7 @@ function whatIfWorth(w: WhatIf, lang: Language): string | null {
 }
 
 /** Everything in the panel as one spoken summary. */
-export function insightsSpeech(ins: Insights, age: string, lang: Language): string {
+function insightsSpeech(ins: Insights, age: string, lang: Language): string {
   const stop = lang === 'hi' || lang === 'pa' ? '।' : '.';
   const parts: string[] = [];
   const cash = ins.unclaimed.filter(s => s.benefit?.kind === 'yearly' || s.benefit?.kind === 'one_time');

@@ -58,22 +58,3 @@ class ChatRequest(BaseModel):
 class SchemeRequest(BaseModel):
     profile: UserProfile
     language: Language = Language.en
-
-
-class Scheme(BaseModel):
-    id: str
-    title: str
-    description: str
-    eligibility: str
-    benefits: str
-    category: str
-    required_documents: List[str] = []
-
-
-class Notification(BaseModel):
-    id: str
-    title: str
-    body: str
-    type: str  # scheme | reminder | alert
-    timestamp: str
-    read: bool = False

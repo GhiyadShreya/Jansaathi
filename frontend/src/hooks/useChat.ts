@@ -28,16 +28,20 @@ export function useChat(profile: UserProfile, language: Language) {
   useEffect(() => { registerSpeakingCallback(setIsSpeaking); }, []);
   useEffect(() => { chatEndRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [chatHistory]);
   useEffect(() => { storage.saveChatHistory(chatHistory); }, [chatHistory]);
+  // Voice messages are sent from callbacks created earlier: read the conversation from here.
+  const historyRef = useRef(chatHistory);
+  historyRef.current = chatHistory;
 
   const sendMessage = async (overrideText?: string) => {
     const text = overrideText || inputText;
     if (!text.trim()) return;
     if (!overrideText) setLastTranscription(null); // typed, not spoken
     stopSpeaking();
+    const earlier = historyRef.current; // the conversation before this message
     setChatHistory(prev => [...prev, { role: 'user', text }]);
     setInputText('');
     setIsThinking(true);
-    const { reply, segments } = await getChatReply(text, profile, language);
+    const { reply, segments } = await getChatReply(text, profile, language, earlier);
     setIsThinking(false);
     setChatHistory(prev => [...prev, { role: 'ai', text: reply }]);
     if (segments) speakSegments(segments, language);

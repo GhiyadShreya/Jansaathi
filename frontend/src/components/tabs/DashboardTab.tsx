@@ -3,7 +3,7 @@ import { motion } from 'motion/react';
 import { ChevronRight, Mic, Send } from 'lucide-react';
 import { ChatMarkdown } from '../ui/ChatMarkdown';
 
-import { Language, UserProfile, Scheme, LANGUAGES } from '../../types';
+import { Language, UserProfile, Scheme } from '../../types';
 import { SchemeList } from '../SchemeList';
 import { InsightsPanel } from '../InsightsPanel';
 import { QUICK_PROMPTS } from '../../constants/quickPrompts';

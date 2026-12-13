@@ -33,6 +33,15 @@ Q = {
               "hi": "आप किस वर्ग से हैं: सामान्य, OBC, SC या ST? चाहें तो छोड़ दीजिए।",
               "gu": "તમે કયા વર્ગના છો: સામાન્ય, OBC, SC કે ST? ઇચ્છો તો છોડી શકો છો.",
               "pa": "ਤੁਸੀਂ ਕਿਸ ਵਰਗ ਨਾਲ ਸਬੰਧਤ ਹੋ: ਜਨਰਲ, OBC, SC ਜਾਂ ST? ਚਾਹੋ ਤਾਂ ਛੱਡ ਸਕਦੇ ਹੋ।"},
+ "name": {"en": "What is your name?", "hi": "आपका नाम क्या है?", "gu": "તમારું નામ શું છે?", "pa": "ਤੁਹਾਡਾ ਨਾਮ ਕੀ ਹੈ?"},
+ "age": {"en": "How old are you?", "hi": "आपकी उम्र कितनी है?", "gu": "તમારી ઉંમર કેટલી છે?", "pa": "ਤੁਹਾਡੀ ਉਮਰ ਕਿੰਨੀ ਹੈ?"},
+ "state": {"en": "Which state do you live in, and is it a village or a city?",
+           "hi": "आप किस राज्य में रहते हैं, और गाँव में या शहर में?",
+           "gu": "તમે કયા રાજ્યમાં રહો છો, અને ગામમાં કે શહેરમાં?",
+           "pa": "ਤੁਸੀਂ ਕਿਹੜੇ ਰਾਜ ਵਿੱਚ ਰਹਿੰਦੇ ਹੋ, ਅਤੇ ਪਿੰਡ ਵਿੱਚ ਜਾਂ ਸ਼ਹਿਰ ਵਿੱਚ?"},
+ "occupation": {"en": "What work do you do?", "hi": "आप क्या काम करते हैं?", "gu": "તમે શું કામ કરો છો?", "pa": "ਤੁਸੀਂ ਕੀ ਕੰਮ ਕਰਦੇ ਹੋ?"},
+ "student": {"en": "Do you go to school or college?", "hi": "क्या आप स्कूल या कॉलेज जाते हैं?",
+             "gu": "શું તમે શાળા કે કૉલેજમાં ભણો છો?", "pa": "ਕੀ ਤੁਸੀਂ ਸਕੂਲ ਜਾਂ ਕਾਲਜ ਜਾਂਦੇ ਹੋ?"},
  "done": {"en": "I have filled in your form. Please check it on the screen and confirm.",
           "hi": "मैंने आपका फ़ॉर्म भर दिया है। स्क्रीन पर एक बार जाँच लीजिए और पुष्टि कीजिए।",
           "gu": "મેં તમારું ફોર્મ ભરી દીધું છે. સ્ક્રીન પર એક વાર તપાસીને પુષ્ટિ કરો.",
@@ -94,12 +103,21 @@ def validate(raw: dict) -> dict[str, str]:
 def next_question(p: dict, skipped: set[str], language: str):
     lang = language if language in ("en", "hi", "gu", "pa") else "en"
     age = parse_age(p.get("age"))
-    if not (p.get("name") and age and p.get("state")):
+    intro_missing = [k for k, v in (("name", p.get("name")), ("age", age), ("state", p.get("state"))) if not v]
+    work_missing = not (p.get("occupation") or p.get("student"))
+    if len(intro_missing) == 3:
         k = "intro"
+    elif intro_missing:
+        # Part of the intro was understood: ask only for what is still missing, not the whole thing again.
+        k = intro_missing[0]
     elif age < 6 and not p.get("family_income"):
         k = "family"
-    elif not (p.get("occupation") or p.get("student")) or not p.get("family_income"):
+    elif work_missing and not p.get("family_income"):
         k = "work_minor" if age < ADULT_AGE else "work"
+    elif work_missing:
+        k = "student" if age < ADULT_AGE else "occupation"
+    elif not p.get("family_income"):
+        k = "family"
     elif not p.get("gender") and "gender" not in skipped:
         k = "gender"
     elif not p.get("category") and "category" not in skipped:
@@ -117,8 +135,18 @@ async def extract(text: str, profile: dict, language: str, asked: str = "") -> d
         data = {}
     data = data if isinstance(data, dict) else {}
     updates = validate(data)
-    skipped = {str(s) for s in (data.get("skipped") or [])}
+    # The model tends to list every key that wasn't mentioned as "skipped". Only a question that was
+    # just asked can be skipped; otherwise gender and category would never be asked at all.
+    skipped = {str(s) for s in (data.get("skipped") or [])} & {asked}
     if asked in ("gender", "category") and asked not in updates:
         skipped.add(asked)
     key, q = next_question({**profile, **updates}, skipped | set(profile.get("_skipped", [])), language)
+    print(f"[Voice] asked={asked or '-'} filled={sorted(updates) or 'nothing'} next={key}")  # field names only
+    if key == asked and not updates:
+        # Nothing new was understood: say so, instead of repeating the question word for word.
+        q = f"{_SORRY.get(language, _SORRY['en'])} {q}"
     return {"updates": updates, "skipped": sorted(skipped), "next": key, "question": q}
+
+
+_SORRY = {"en": "Sorry, I did not catch that.", "hi": "माफ़ कीजिए, मैं समझ नहीं पाई।",
+          "gu": "માફ કરશો, હું સમજી ન શકી.", "pa": "ਮਾਫ਼ ਕਰਨਾ, ਮੈਂ ਸਮਝ ਨਹੀਂ ਸਕੀ।"}

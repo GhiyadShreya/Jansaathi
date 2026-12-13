@@ -25,7 +25,7 @@ interface SidebarProps {
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
-  language, profile, isSpeaking, isThinking, isRecording,
+  language, isSpeaking, isThinking, isRecording,
   notifications, unreadCount, setActiveTab,
   setShowNotifications, handleMarkRead, onRestartIntro,
 }) => {

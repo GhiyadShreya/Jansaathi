@@ -100,3 +100,75 @@ def reference_block(include_hindi: bool = False) -> str:
     ]
     header = "name (code)" + (" / official Hindi name" if include_hindi else "")
     return f"VERIFIED SCHEME REFERENCE ({header}: facts, official site):\n" + "\n".join(lines)
+
+
+# How people say the common schemes, so a question in Hindi, Punjabi or Gujarati finds the right one.
+SPOKEN_NAMES: dict[str, tuple[str, ...]] = {
+    "PM-KISAN": ("pm kisan", "पीएम किसान", "किसान सम्मान", "ਪੀਐਮ ਕਿਸਾਨ", "ਕਿਸਾਨ ਸਨਮਾਨ", "પીએમ કિસાન", "કિસાન સન્માન"),
+    "PMFBY": ("fasal bima", "crop insurance", "फसल बीमा", "ਫ਼ਸਲ ਬੀਮਾ", "ਫਸਲ ਬੀਮਾ", "પાક વીમા"),
+    "KCC": ("kisan credit", "credit card", "क्रेडिट कार्ड", "ਕ੍ਰੈਡਿਟ ਕਾਰਡ", "ક્રેડિટ કાર્ડ"),
+    "PM-KMY": ("kisan maandhan", "kisan maan dhan", "किसान मानधन", "किसान मान-धन", "ਕਿਸਾਨ ਮਾਨਧਨ", "કિસાન માનધન"),
+    "PM-SYM": ("shram yogi", "श्रम योगी", "ਸ਼੍ਰਮ ਯੋਗੀ", "શ્રમ યોગી"),
+    "AB PM-JAY": ("ayushman", "आयुष्मान", "ਆਯੁਸ਼ਮਾਨ", "આયુષ્માન"),
+    "PMAY-G": ("awas gramin", "आवास ग्रामीण", "ਆਵਾਸ ਗ੍ਰਾਮੀਣ", "આવાસ ગ્રામીણ"),
+    "PMAY-U": ("awas urban", "आवास शहरी", "ਆਵਾਸ ਸ਼ਹਿਰੀ", "આવાસ શહેરી"),
+    "PMMY": ("mudra", "मुद्रा", "ਮੁਦਰਾ", "મુદ્રા"),
+    "PMUY": ("ujjwala", "उज्ज्वला", "ਉੱਜਵਲਾ", "ઉજ્જ્વલા"),
+    "PMJDY": ("jan dhan", "जन धन", "ਜਨ ਧਨ", "જન ધન"),
+    "PMJJBY": ("jeevan jyoti", "जीवन ज्योति", "ਜੀਵਨ ਜਯੋਤੀ", "ਜੀਵਨ ਜੋਤੀ", "જીવન જ્યોતિ"),
+    "PMSBY": ("suraksha bima", "सुरक्षा बीमा", "ਸੁਰੱਖਿਆ ਬੀਮਾ", "સુરક્ષા વીમા"),
+    "APY": ("atal pension", "अटल पेंशन", "ਅਟਲ ਪੈਨਸ਼ਨ", "અટલ પેન્શન"),
+    "SSY": ("sukanya", "सुकन्या", "ਸੁਕੰਨਿਆ", "સુકન્યા"),
+    "PMMVY": ("matru vandana", "मातृ वंदना", "ਮਾਤ੍ਰ ਵੰਦਨਾ", "માતૃ વંદના"),
+    "PM SVANidhi": ("svanidhi", "swanidhi", "स्वनिधि", "ਸਵਨਿਧੀ", "સ્વનિધિ"),
+    "PM Vishwakarma": ("vishwakarma", "विश्वकर्मा", "ਵਿਸ਼ਵਕਰਮਾ", "વિશ્વકર્મા"),
+    "NSP": ("scholarship", "छात्रवृत्ति", "ਵਜ਼ੀਫ਼ਾ", "ਵਜੀਫਾ", "શિષ્યવૃત્તિ"),
+    "e-Shram": ("e shram", "eshram", "ई-श्रम", "ई श्रम", "ਈ-ਸ਼੍ਰਮ", "ઈ-શ્રમ"),
+}
+
+_STOP = {"what", "which", "scheme", "yojana", "with", "from", "that", "this", "have", "does", "about",
+         "pradhan", "mantri", "for", "the", "and", "get", "how", "are", "per", "can", "who", "you", "much", "money", "will", "there", "they", "their", "your", "want", "need",
+         "योजना", "प्रधानमंत्री", "क्या", "कितना", "मुझे"}
+
+
+def _words(text: str) -> set[str]:
+    import re
+    return {w for w in re.findall(r"[\wऀ-ൿ]+", text.lower()) if len(w) >= 3 and w not in _STOP}
+
+
+def names_scheme(query: str) -> bool:
+    """Whether the question names one of the checked schemes (by code, name or spoken alias), not just
+    shares a word like "scheme" with its facts."""
+    q = query.lower()
+    q_compact = "".join(ch for ch in q if ch.isalnum())
+    for name, code, hindi, _, _ in SCHEMES:
+        code_compact = "".join(ch for ch in code.lower() if ch.isalnum())
+        if (len(code_compact) >= 3 and code_compact in q_compact) or name.lower() in q \
+                or (hindi and hindi in query) or any(alias in q for alias in SPOKEN_NAMES.get(code, ())):
+            return True
+    return False
+
+
+def relevant_schemes(query: str, limit: int = 4) -> tuple[str, bool]:
+    """The few schemes a question is about, for small local models that lose track of a long list,
+    and whether any matched. Falls back to the whole reference when nothing in the question matches."""
+    q = query.lower()
+    q_compact = "".join(ch for ch in q if ch.isalnum())
+    q_words = _words(query)
+    scored = []
+    for i, (name, code, hindi, facts, url) in enumerate(SCHEMES):
+        code_compact = "".join(ch for ch in code.lower() if ch.isalnum())
+        score = 10 if code_compact in q_compact else 0
+        if any(alias in q for alias in SPOKEN_NAMES.get(code, ())):
+            score += 10
+        score += 3 * len(q_words & _words(f"{name} {code} {hindi}"))
+        score += len(q_words & _words(facts))
+        if score:
+            scored.append((-score, i))
+    if not scored:
+        return reference_block(), False
+    scored.sort()
+    best = -scored[0][0]
+    picked = [SCHEMES[i] for s, i in scored[:limit] if -s * 3 >= best]  # drop weak, incidental matches
+    return "SCHEME FACTS (name (code): facts, official site):\n" + "\n".join(
+        f"- {name} ({code}): {facts} {url}" for name, code, _, facts, url in picked), True

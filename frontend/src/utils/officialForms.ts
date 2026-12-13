@@ -1,6 +1,6 @@
 import { PDFDocument, PDFFont, StandardFonts, rgb } from 'pdf-lib';
 
-export const FILLABLE_FORMS = ['PMJJBY', 'PMSBY'] as const;
+const FILLABLE_FORMS = ['PMJJBY', 'PMSBY'] as const;
 export type FormCode = (typeof FILLABLE_FORMS)[number];
 export const isFillable = (code?: string | null): code is FormCode => FILLABLE_FORMS.includes(code as FormCode);
 
@@ -21,7 +21,7 @@ const D = [[0,1,2,3,4,5,6,7,8,9],[1,2,3,4,0,6,7,8,9,5],[2,3,4,0,1,7,8,9,5,6],[3,
 const P = [[0,1,2,3,4,5,6,7,8,9],[1,5,7,6,2,8,3,0,9,4],[5,8,0,3,7,9,6,1,4,2],[8,9,1,6,0,4,3,5,2,7],[9,4,5,3,1,2,6,8,7,0],
   [4,2,8,6,5,7,3,9,0,1],[2,7,9,3,8,0,6,4,1,5],[7,0,4,6,9,1,3,2,5,8]];
 
-export function validAadhaar(value: string): boolean {
+function validAadhaar(value: string): boolean {
   const d = value.replace(/\s/g, '');
   if (!/^[2-9]\d{11}$/.test(d)) return false;
   let c = 0;
@@ -30,7 +30,7 @@ export function validAadhaar(value: string): boolean {
 }
 
 /** dd/mm/yyyy, a real date in the past. */
-export function parseDate(value: string): Date | null {
+function parseDate(value: string): Date | null {
   const m = value.trim().match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/);
   if (!m) return null;
   const [d, mo, y] = [Number(m[1]), Number(m[2]), Number(m[3])];
@@ -38,7 +38,7 @@ export function parseDate(value: string): Date | null {
   return date.getDate() === d && date.getMonth() === mo - 1 && date < new Date() && y > 1900 ? date : null;
 }
 
-export function ageOn(dob: Date, on = new Date()): number {
+function ageOn(dob: Date, on = new Date()): number {
   let age = on.getFullYear() - dob.getFullYear();
   if (on < new Date(on.getFullYear(), dob.getMonth(), dob.getDate())) age--;
   return age;
@@ -90,7 +90,7 @@ export function validate(code: FormCode, v: FormValues): Partial<Record<FieldKey
 }
 
 /** PMJJBY premium for joining this month, from the schedule printed on the form itself. */
-export function pmjjbyPremium(on = new Date()): number {
+function pmjjbyPremium(on = new Date()): number {
   const m = on.getMonth() + 1;
   if (m >= 6 && m <= 8) return 436;
   if (m >= 9 && m <= 11) return 342;

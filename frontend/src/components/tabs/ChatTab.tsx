@@ -1,5 +1,5 @@
 import React from 'react';
-import { motion, AnimatePresence } from 'motion/react';
+import { motion } from 'motion/react';
 import { Mic, Send, X } from 'lucide-react';
 import { ChatMarkdown } from '../ui/ChatMarkdown';
 

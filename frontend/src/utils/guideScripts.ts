@@ -16,11 +16,11 @@ export function joinList(items: string[], lang: Language): string {
 }
 
 /** "Pradhan Mantri Kisan Samman Nidhi (PM-KISAN)" -> "Pradhan Mantri Kisan Samman Nidhi" */
-export const spokenTitle = (title: string) => title.replace(/\s*\([^)]*\)\s*$/, '').trim();
+const spokenTitle = (title: string) => title.replace(/\s*\([^)]*\)\s*$/, '').trim();
 
 const firstSentence = (text: string) => (text.match(/^.*?[.!?।](\s|$)/)?.[0] ?? text).trim();
 
-export function schemeDocs(schemes: Scheme[]): DocType[] {
+function schemeDocs(schemes: Scheme[]): DocType[] {
   return [...new Set(schemes.flatMap(s => (s.doc_types ?? []) as DocType[]))];
 }
 

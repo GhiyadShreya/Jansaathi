@@ -53,13 +53,3 @@ def get_notifications() -> list:
 def save_notifications(notifications: list) -> None:
     _write_file("notifications.json", notifications)
 
-
-def get_chat_history(user_id: str = "default") -> list:
-    data = _read_file("chat_history.json") or {}
-    return data.get(user_id, [])
-
-
-def save_chat_history(history: list, user_id: str = "default") -> None:
-    data = _read_file("chat_history.json") or {}
-    data[user_id] = history[-50:]
-    _write_file("chat_history.json", data)

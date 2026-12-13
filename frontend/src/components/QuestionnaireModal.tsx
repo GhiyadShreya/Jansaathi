@@ -113,7 +113,6 @@ interface QuestionnaireModalProps {
 
 export const QuestionnaireModal: React.FC<QuestionnaireModalProps> = ({ language, onComplete, onClose }) => {
   const [step, setStep] = useState(1);
-  const [direction, setDirection] = useState(1);
   const [voiceMode, setVoiceMode] = useState(false);
   const online = useOnline();
 
@@ -173,11 +172,10 @@ export const QuestionnaireModal: React.FC<QuestionnaireModalProps> = ({ language
     if (step === 4 && (!isDisability || !isMinority)) return;
     if (step === 5 && step5Blocked) return;
     if (step === 6 && step6Blocked) return;
-    if (step < 6) { setDirection(1); setStep(s => stepAfter(s)); } else onComplete(compileData());
+    if (step < 6) setStep(s => stepAfter(s)); else onComplete(compileData());
   };
 
   const handleBack = () => {
-    setDirection(-1);
     setStep(s => stepBefore(s));
   };
 
@@ -196,7 +194,6 @@ export const QuestionnaireModal: React.FC<QuestionnaireModalProps> = ({ language
     setIsGovtEmployee('');
     setAnnualIncome('');
     setFamilyIncome('');
-    setDirection(-1);
     setStep(1);
   };
 

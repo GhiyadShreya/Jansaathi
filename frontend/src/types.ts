@@ -24,6 +24,16 @@ export interface Scheme {
   required_documents: string[];
   code?: string | null;
   doc_types?: string[];
+  /** Official page (verified schemes) or its myScheme page. */
+  url?: string;
+  /** true: one of our hand-checked schemes; false: from a copy of myScheme, to be confirmed. */
+  verified?: boolean;
+  /** eligible: every checkable condition is met; maybe: some conditions to confirm. */
+  status?: 'eligible' | 'maybe';
+  reasons?: string[];
+  to_confirm?: string[];
+  level?: string;
+  states?: string[];
 }
 
 export interface Notification {
@@ -55,53 +65,6 @@ export const STATES = [
   "Delhi", "Jammu and Kashmir", "Chandigarh", "Puducherry"
 ];
 
-export const DEMO_SCHEMES: Scheme[] = [
-  {
-    id: "pmkisan",
-    title: "PM-Kisan Samman Nidhi",
-    description: "Direct income support of ₹6,000/year to small and marginal farmers.",
-    eligibility: "Farmers with less than 2 hectares land",
-    benefits: "₹6,000/year in 3 installments",
-    category: "Agriculture",
-    required_documents: ["Aadhaar Card", "Land Documents"]
-  },
-  {
-    id: "ayushman",
-    title: "Ayushman Bharat PM-JAY",
-    description: "Health coverage of ₹5 lakh per family per year for secondary and tertiary care.",
-    eligibility: "BPL families as per SECC data",
-    benefits: "₹5 lakh health cover",
-    category: "Health",
-    required_documents: ["Aadhaar Card", "Ration Card"]
-  },
-  {
-    id: "scholarship",
-    title: "Post-Matric Scholarship (SC/ST/OBC)",
-    description: "Financial assistance for students from reserved categories studying at post-matric level.",
-    eligibility: "SC/ST/OBC students, income below ₹2.5L",
-    benefits: "Tuition + maintenance allowance",
-    category: "Education",
-    required_documents: ["Aadhaar Card", "Income Certificate", "Caste Certificate"]
-  },
-  {
-    id: "ujjwala",
-    title: "PM Ujjwala Yojana",
-    description: "Free LPG connection to women from BPL households.",
-    eligibility: "BPL women, no existing LPG",
-    benefits: "Free LPG connection + cylinder",
-    category: "Energy",
-    required_documents: ["Aadhaar Card", "Ration Card", "BPL Certificate"]
-  },
-  {
-    id: "mudra",
-    title: "PM Mudra Yojana",
-    description: "Collateral-free loans up to ₹10 lakh for micro and small enterprises.",
-    eligibility: "Small business owners, entrepreneurs",
-    benefits: "Loans ₹50K – ₹10L",
-    category: "Business",
-    required_documents: ["Aadhaar Card", "PAN Card", "Business Plan"]
-  }
-];
 
 export const DEMO_NOTIFICATIONS: Notification[] = [
   {

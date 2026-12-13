@@ -154,7 +154,7 @@ const FormFillModal: React.FC<{ code: FormCode; language: Language; profile: Use
           setValues(prev => ({ ...prev, ...updates }));
         }
       } finally { setBusy(false); setVoiceSection(null); }
-    }));
+    }, { silenceMs: 3500, question: ASK[section][lang] })); // each section asks for several things: allow pauses between them
   };
 
   const make = async () => {

@@ -17,7 +17,7 @@ export function incomeError(own: string, family: string, askOwn: boolean): 'rang
 type L = Record<Language, string>;
 const t = (en: string, hi: string, pa: string, gu: string): L => ({ en, hi, pa, gu });
 
-export const OPTION_LABELS: Record<string, L> = {
+const OPTION_LABELS: Record<string, L> = {
   Male: t('Male', 'पुरुष', 'ਮਰਦ', 'પુરુષ'), Female: t('Female', 'महिला', 'ਔਰਤ', 'સ્ત્રી'),
   Transgender: t('Transgender', 'ट्रांसजेंडर', 'ਟ੍ਰਾਂਸਜੈਂਡਰ', 'ટ્રાન્સજેન્ડર'),
   Single: t('Single', 'अविवाहित', 'ਅਣਵਿਆਹੇ', 'અપરિણીત'), Married: t('Married', 'विवाहित', 'ਵਿਆਹੇ ਹੋਏ', 'પરિણીત'),

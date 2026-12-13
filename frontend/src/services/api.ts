@@ -30,14 +30,20 @@ export interface ChatReply {
   segments?: SpeechSegment[];
 }
 
+/** Earlier messages sent with each question, so a follow-up ("how do I apply for it?") makes sense. */
+const HISTORY_SENT = 6;
+
 export async function getChatReply(
   message: string,
   profile: UserProfile,
   language: Language,
+  history: { role: 'user' | 'ai'; text: string }[] = [],
 ): Promise<ChatReply> {
   if (!isOnline()) return { reply: OFFLINE_TEXT.chat[language] };
   try {
-    const data = await post<{ reply: string; segments?: SpeechSegment[] }>('/chat/', { message, profile, language });
+    const data = await post<{ reply: string; segments?: SpeechSegment[] }>('/chat/', {
+      message, profile, language, history: history.slice(-HISTORY_SENT),
+    });
     const segments = Array.isArray(data.segments)
       ? data.segments.filter(s => s && typeof s.text === 'string' && s.text.trim())
       : undefined;
@@ -60,19 +66,6 @@ export async function getChatReply(
   }
 }
 
-export async function getChatResponse(message: string, profile: UserProfile, language: Language): Promise<string> {
-  return (await getChatReply(message, profile, language)).reply;
-}
-
-export async function getChatHistory(): Promise<{ role: 'user' | 'ai'; text: string }[]> {
-  const data = await get<{ history: { role: 'user' | 'ai'; text: string }[] }>('/chat/history');
-  return data.history;
-}
-
-export async function clearChatHistory(): Promise<void> {
-  await fetch(`${BASE_URL}/chat/history`, { method: 'DELETE' });
-}
-
 export async function getMatchedSchemes(
   profile: UserProfile,
   language: Language,
@@ -88,7 +81,7 @@ export async function getMatchedSchemes(
 }
 
 export type DocType = 'aadhaar' | 'pan' | 'income' | 'caste' | 'ration' | 'land' | 'bank' | 'birth' | 'marksheet' | 'unknown';
-export type Verdict = 'ok' | 'wrong_document' | 'not_needed' | 'unreadable' | 'invalid_aadhaar';
+type Verdict = 'ok' | 'wrong_document' | 'not_needed' | 'unreadable' | 'invalid_aadhaar';
 export interface DocCheck {
   doc_type: DocType; masked_id: string | null; expected: DocType | null; required: DocType[]; still_needed: DocType[];
   verdict: Verdict; valid: boolean; checked_by: 'local-ai' | 'rules'; checksum_failed: boolean; problems: string[];

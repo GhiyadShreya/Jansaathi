@@ -1,0 +1,8 @@
+{
+  "name": "JanSaathi",
+  "image": "mcr.microsoft.com/devcontainers/universal:2",
+  // Ollama is the local fallback when Groq is unavailable, and reads documents on this machine.
+  "postCreateCommand": "bash .devcontainer/setup-ollama.sh",
+  "postStartCommand": "bash .devcontainer/start-ollama.sh",
+  "hostRequirements": { "memory": "8gb" }
+}

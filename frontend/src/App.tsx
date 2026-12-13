@@ -1,7 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { AnimatePresence } from 'motion/react';
 
-import { GenieIntro } from './components/GenieIntro';
 import { LanguageSelect } from './components/LanguageSelect';
 import { QuestionnaireModal } from './components/QuestionnaireModal';
 import { Navbar } from './components/layout/Navbar';

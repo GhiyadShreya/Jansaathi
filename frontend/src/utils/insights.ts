@@ -10,7 +10,7 @@ const OCCUPATION_PATTERNS: Record<string, RegExp> = {
   business: /self[- ]?employed|entrepreneur|business|shop|trader|दुकान|व्यवसाय|व्यापार|ਦੁਕਾਨ|ਕਾਰੋਬਾਰ|દુકાન|વ્યવસાય|ધંધો/i,
 };
 
-export function occupationGroups(occupation: string): Set<string> {
+function occupationGroups(occupation: string): Set<string> {
   return new Set(Object.entries(OCCUPATION_PATTERNS).filter(([, re]) => re.test(occupation || '')).map(([g]) => g));
 }
 

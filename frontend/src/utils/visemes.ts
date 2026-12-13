@@ -20,7 +20,7 @@ const MIN_SPEECH_FRAMES = 3; // 150 ms
 const MIN_SILENCE_FRAMES = 2; // 100 ms
 
 /** Removes one-frame blips, then folds runs that are too short into the run before them. */
-export function smoothFrames(raw: string[]): string[] {
+function smoothFrames(raw: string[]): string[] {
   const despiked = raw.map((v, i) => {
     const prev = raw[i - 1];
     return prev !== undefined && prev === raw[i + 1] && prev !== v ? prev : v;
@@ -41,7 +41,7 @@ export function smoothFrames(raw: string[]): string[] {
   return merged.flatMap(r => Array<string>(r.n).fill(r.v));
 }
 
-export function mixToMono(channels: Float32Array[]): Float32Array {
+function mixToMono(channels: Float32Array[]): Float32Array {
   if (channels.length === 1) return channels[0];
   const out = new Float32Array(channels[0].length);
   for (const ch of channels) {
@@ -50,7 +50,7 @@ export function mixToMono(channels: Float32Array[]): Float32Array {
   return out;
 }
 
-export function buildVisemesFromSamples(samples: Float32Array, sampleRate: number): VisemeTrack {
+function buildVisemesFromSamples(samples: Float32Array, sampleRate: number): VisemeTrack {
   const frameSize = Math.max(1, Math.floor((sampleRate * FRAME_MS) / 1000));
   const frameCount = Math.ceil(samples.length / frameSize);
   const rms: number[] = [];

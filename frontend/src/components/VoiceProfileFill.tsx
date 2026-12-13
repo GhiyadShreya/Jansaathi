@@ -15,8 +15,14 @@ const T = {
   thinking: { en: 'Filling in…', hi: 'भर रही हूँ…', pa: 'ਭਰ ਰਹੀ ਹਾਂ…', gu: 'ભરી રહી છું…' },
   tap: { en: 'Tap the mic and answer', hi: 'माइक दबाकर जवाब दें', pa: 'ਮਾਈਕ ਦਬਾ ਕੇ ਜਵਾਬ ਦਿਓ', gu: 'માઇક દબાવીને જવાબ આપો' },
   confirm: { en: 'Looks right, find my schemes', hi: 'सही है, मेरी योजनाएँ खोजें', pa: 'ਸਹੀ ਹੈ, ਮੇਰੀਆਂ ਯੋਜਨਾਵਾਂ ਲੱਭੋ', gu: 'બરાબર છે, મારી યોજનાઓ શોધો' },
+  again: { en: 'Sorry, I did not catch that. Please say it again.', hi: 'माफ़ कीजिए, मैं सुन नहीं पाई। कृपया फिर से बोलिए।',
+    pa: 'ਮਾਫ਼ ਕਰਨਾ, ਮੈਂ ਸੁਣ ਨਹੀਂ ਸਕੀ। ਕਿਰਪਾ ਕਰਕੇ ਦੁਬਾਰਾ ਬੋਲੋ।', gu: 'માફ કરશો, હું સાંભળી ન શકી. કૃપા કરીને ફરી બોલો.' },
   typeInstead: { en: 'Fill the form instead', hi: 'फ़ॉर्म खुद भरें', pa: 'ਫ਼ਾਰਮ ਖੁਦ ਭਰੋ', gu: 'ફોર્મ જાતે ભરો' },
 };
+/** Questions that ask several things at once: people pause between the parts, so wait longer. */
+const MULTI_PART = new Set(['intro', 'work', 'work_minor', 'state']);
+const pauseFor = (asked: string) => (MULTI_PART.has(asked) ? 3500 : 2500);
+
 const FIELDS: Record<string, Record<Language, string>> = {
   name: { en: 'Name', hi: 'नाम', pa: 'ਨਾਮ', gu: 'નામ' }, age: { en: 'Age', hi: 'उम्र', pa: 'ਉਮਰ', gu: 'ઉંમર' },
   gender: { en: 'Gender', hi: 'लिंग', pa: 'ਲਿੰਗ', gu: 'લિંગ' }, state: { en: 'State', hi: 'राज्य', pa: 'ਰਾਜ', gu: 'રાજ્ય' },
@@ -36,62 +42,103 @@ export const VoiceProfileFill: React.FC<Props> = ({ language, onComplete, onCanc
   const [heard, setHeard] = useState('');
   const skipped = useRef<string[]>([]);
   const rec = useRef<FlowRecording | null>(null);
-  const latest = useRef({ fields, asked });
-  latest.current = { fields, asked };
+  const stopBrowser = useRef<(() => void) | null>(null);
+  const latest = useRef({ fields, asked, question: '' });
+  /** Only the newest listen may answer: a reply from an older one (a double tap, or React
+   *  mounting twice in development) would otherwise overwrite the fields and re-ask the question. */
+  const turn = useRef(0);
+  const alive = useRef(true);
   const L = (k: keyof typeof T) => tr(language, T[k]);
 
+  const stopMics = () => {
+    rec.current?.cancel(); rec.current = null;
+    stopBrowser.current?.(); stopBrowser.current = null;
+  };
+
   const ask = (key: string, text: string) => {
+    if (!alive.current) return;
     setAsked(key); setQuestion(text);
-    latest.current = { ...latest.current, asked: key };
+    latest.current = { ...latest.current, asked: key, question: text };
     if (key === 'done') { setPhase('done'); speak(text, language); return; }
     setPhase('speaking');
     speak(text, language, () => listen());
   };
 
   useEffect(() => {
+    let active = true;
+    alive.current = true;
     fetch(`${API_BASE_URL}/profile/voice/start?language=${language}`)
-      .then(r => r.json()).then(d => ask(d.next, d.question)).catch(onCancel);
-    return () => { stopSpeaking(); rec.current?.cancel(); };
+      .then(r => r.json()).then(d => { if (active) ask(d.next, d.question); })
+      .catch(() => { if (active) onCancel(); });
+    return () => { active = false; alive.current = false; turn.current++; stopSpeaking(); stopMics(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const send = async (text: string, cur: Fields, askedKey: string) => {
+  const send = async (text: string, askedKey: string, myTurn: number) => {
+    if (myTurn !== turn.current || !alive.current) return;
     setHeard(text); setPhase('thinking');
     try {
       const res = await fetch(`${API_BASE_URL}/profile/voice`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text, language, asked: askedKey, profile: { ...cur, _skipped: skipped.current } }),
+        body: JSON.stringify({ text, language, asked: askedKey,
+          profile: { ...latest.current.fields, _skipped: skipped.current } }),
       });
       if (!res.ok) throw new Error(String(res.status));
       const d = await res.json();
+      if (myTurn !== turn.current || !alive.current) return;
       skipped.current = [...new Set([...skipped.current, ...d.skipped])];
-      const next = { ...cur, ...d.updates };
-      setFields(next);
+      // Everything understood is kept, including answers to questions that come later.
+      const next = { ...latest.current.fields, ...d.updates };
       latest.current = { ...latest.current, fields: next };
+      setFields(next);
       ask(d.next, d.question);
-    } catch { setPhase('idle'); }
+    } catch { if (myTurn === turn.current) setPhase('idle'); }
   };
 
-  const browserListen = (cur: Fields, askedKey: string) => {
+  const browserListen = (askedKey: string, myTurn: number) => {
+    if (myTurn !== turn.current || !alive.current) return;
     let got = false;
-    const stop = initSpeechRecognition(language, t => { got = true; send(t, cur, askedKey); }, () => { if (!got) setPhase('idle'); });
-    if (!stop) setPhase('idle');
+    setPhase('listening');
+    stopBrowser.current = initSpeechRecognition(language, t => { got = true; send(t, askedKey, myTurn); },
+      () => { stopBrowser.current = null; if (!got && myTurn === turn.current) setPhase('idle'); },
+      { silenceMs: pauseFor(askedKey) });
+    if (!stopBrowser.current) setPhase('idle');
   };
 
   const listen = async () => {
-    stopSpeaking(); setPhase('listening');
-    const { fields: cur, asked: askedKey } = latest.current;
+    if (!alive.current) return;
+    stopSpeaking(); stopMics(); setPhase('listening');
+    const myTurn = ++turn.current;
+    const askedKey = latest.current.asked;
+    // The question goes along so speech-to-text expects a name, an age, a place...
+    const context = [{ role: 'ai' as const, text: latest.current.question }];
     if (await isFlowAvailable()) {
+      if (myTurn !== turn.current) return;
       try {
-        rec.current = await startFlowRecording(language, [], {
-          onResult: t => send(t.text, cur, askedKey),
-          onError: () => browserListen(cur, askedKey),
-          onNoSpeech: () => setPhase('idle'),
+        const r = await startFlowRecording(language, context, {
+          onResult: t => { rec.current = null; send(t.text, askedKey, myTurn); },
+          // What they said could not be read even after a retry: say so, then listen again,
+          // rather than silently opening the mic while they wait for an answer.
+          onError: () => {
+            rec.current = null;
+            if (myTurn !== turn.current) return;
+            setPhase('speaking'); speak(L('again'), language, () => browserListen(askedKey, myTurn));
+          },
+          onNoSpeech: () => { rec.current = null; if (myTurn === turn.current) setPhase('idle'); },
+          silenceMs: pauseFor(askedKey),
         });
+        if (myTurn !== turn.current) { r.cancel(); return; }
+        rec.current = r;
         return;
       } catch { /* fall through */ }
     }
-    browserListen(cur, askedKey);
+    browserListen(askedKey, myTurn);
+  };
+
+  /** "I'm done": send what was said so far, whichever recogniser is listening. */
+  const stopListening = () => {
+    if (rec.current) rec.current.stop();
+    else stopBrowser.current?.();
   };
 
   const finish = () => {
@@ -125,7 +172,7 @@ export const VoiceProfileFill: React.FC<Props> = ({ language, onComplete, onCanc
           <button onClick={finish} className="w-full py-4 rounded-2xl font-black text-white text-lg flex items-center justify-center gap-2"
             style={{ background: 'linear-gradient(135deg, #10B981, #059669)' }}><Check size={22} /> {L('confirm')}</button>
         ) : (<>
-          <button onClick={() => (phase === 'listening' ? rec.current?.stop() : listen())} disabled={phase === 'thinking'}
+          <button onClick={() => (phase === 'listening' ? stopListening() : listen())} disabled={phase === 'thinking'}
             className={`w-20 h-20 rounded-full flex items-center justify-center text-white shadow-lg ${phase === 'listening' ? 'animate-pulse' : ''}`}
             style={{ background: phase === 'listening' ? '#DC2626' : '#059669' }}>
             {phase === 'thinking' ? <Loader2 className="animate-spin" size={32} /> : <Mic size={32} />}

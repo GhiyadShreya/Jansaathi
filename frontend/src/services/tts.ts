@@ -1,7 +1,7 @@
 import { Language } from '../types';
 import { API_ORIGIN } from '../config/api';
 import type { VisemeTrack } from '../utils/visemes';
-import { getAudioContext, resumeAudio } from '../utils/audioContext';
+import { getAudioContext } from '../utils/audioContext';
 
 const TTS_LANG_MAP: Record<Language, string> = {
   en: 'en-IN',
@@ -65,10 +65,6 @@ interface PlayExtras {
   mood?: SpeechMood;
   /** More segments follow: don't report "stopped speaking" at the end of this one. */
   continues?: boolean;
-}
-
-export async function resumeAudioContext(): Promise<void> {
-  return resumeAudio();
 }
 
 export function registerSpeakingCallback(cb: (val: boolean) => void) {
@@ -213,7 +209,7 @@ function splitIntoSentences(text: string): string[] {
  * Splits speech into pieces of at most ~maxChars at sentence ends (then commas), so the
  * first piece's audio arrives quickly and later pieces are made while earlier ones play.
  */
-export function chunkForSpeech(text: string, maxChars = 220): string[] {
+function chunkForSpeech(text: string, maxChars = 220): string[] {
   const sentences = text.split(/(?<=[.!?।])\s+/).map(s => s.trim()).filter(Boolean);
   const pieces: string[] = [];
   for (const sentence of sentences) {
@@ -564,22 +560,90 @@ export function stopSpeaking(): void {
   isSpeakingCallback?.(false);
 }
 
+export interface ListenOptions {
+  /** Quiet this long after speech ends the answer. Longer for questions that ask several things. */
+  silenceMs?: number;
+}
+
+/** Joins one recognition session's results. Some Android builds repeat the earlier words in
+ *  each new result ("my", "my name", "my name is…"): a result that repeats the text so far replaces it. */
+function sessionText(results: any): string {
+  let text = '';
+  for (let i = 0; i < results.length; i++) {
+    const piece = String(results[i][0]?.transcript ?? '').trim();
+    if (!piece) continue;
+    if (text && piece.toLowerCase().startsWith(text.toLowerCase())) text = piece;
+    else if (!text.toLowerCase().endsWith(piece.toLowerCase())) text = text ? `${text} ${piece}` : piece;
+  }
+  return text;
+}
+
+/**
+ * One spoken answer through the browser's own recognition. It keeps listening through pauses
+ * (restarting the recogniser when the browser ends it early, as Chrome on Android does at every
+ * pause) and ends after `silenceMs` of quiet, on stop(), or at 60 s; then hands back everything said.
+ */
 export function initSpeechRecognition(
   lang: Language,
   onResult: (text: string) => void,
-  onEnd: () => void
+  onEnd: () => void,
+  { silenceMs = 2500 }: ListenOptions = {},
 ): (() => void) | null {
   const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
   if (!SR) return null;
 
-  const recognition = new SR();
-  recognition.continuous = false;
-  recognition.interimResults = false;
-  recognition.lang = TTS_LANG_MAP[lang];
-  recognition.onresult = (event: any) => onResult(event.results[0][0].transcript);
-  recognition.onerror = onEnd;
-  recognition.onend = onEnd;
-  recognition.start();
+  const NO_SPEECH_STOP_MS = 10000;
+  const MAX_MS = 60000;
+  const startedAt = performance.now();
+  const earlier: string[] = []; // text of sessions the browser already ended
+  let current = '';
+  let wantStop = false;
+  let finished = false;
+  let fatal = false;
+  let recognition: any = null;
+  let timer = 0;
 
-  return () => recognition.stop();
+  const stopSoon = (ms: number) => {
+    window.clearTimeout(timer);
+    timer = window.setTimeout(() => { wantStop = true; recognition?.stop(); }, ms);
+  };
+  const heard = () => (earlier.join(' ') + ' ' + current).replace(/\s+/g, ' ').trim();
+
+  const finish = () => {
+    if (finished) return;
+    finished = true;
+    window.clearTimeout(timer);
+    const text = heard();
+    if (text) onResult(text);
+    onEnd();
+  };
+
+  const begin = () => {
+    recognition = new SR();
+    recognition.continuous = true;
+    recognition.interimResults = true;
+    recognition.lang = TTS_LANG_MAP[lang];
+    recognition.onresult = (event: any) => {
+      current = sessionText(event.results);
+      stopSoon(silenceMs);
+    };
+    recognition.onerror = (event: any) => {
+      // no-speech and aborted just end this session; anything else (no mic, no permission) ends the answer.
+      if (!['no-speech', 'aborted', 'network'].includes(event?.error)) fatal = true;
+    };
+    recognition.onend = () => {
+      if (current) earlier.push(current);
+      current = '';
+      const elapsed = performance.now() - startedAt;
+      const done = wantStop || fatal || elapsed > MAX_MS || (!heard() && elapsed > NO_SPEECH_STOP_MS);
+      if (done) { finish(); return; }
+      try { begin(); } catch { finish(); } // the browser stopped at a pause: keep listening
+    };
+    recognition.start();
+  };
+
+  stopSoon(NO_SPEECH_STOP_MS);
+  try { begin(); } catch { return null; }
+
+  return () => { wantStop = true; recognition?.stop(); };
 }

@@ -2,10 +2,10 @@
  * Recorded speech → 16 kHz mono 16-bit PCM WAV, the format Wispr Flow requires.
  */
 
-export const STT_SAMPLE_RATE = 16000;
+const STT_SAMPLE_RATE = 16000;
 
 /** Float samples (-1..1) → a complete WAV file (44-byte header + 16-bit PCM). */
-export function encodeWav16(samples: Float32Array, sampleRate = STT_SAMPLE_RATE): Uint8Array {
+function encodeWav16(samples: Float32Array, sampleRate = STT_SAMPLE_RATE): Uint8Array {
   const dataBytes = samples.length * 2;
   const out = new Uint8Array(44 + dataBytes);
   const view = new DataView(out.buffer);

@@ -9,6 +9,8 @@ import { EXPLAIN_LABEL, explainScheme } from '../utils/guideScripts';
 import { Highlight } from './ui/Highlight';
 import { useFormFill } from './FormFillModal';
 import { isFillable } from '../utils/officialForms';
+import { docName } from '../utils/documents';
+import { DocType } from '../services/api';
 
 interface SchemeListProps {
   schemes: Scheme[];
@@ -16,6 +18,19 @@ interface SchemeListProps {
   language: Language;
   profile: UserProfile;
 }
+
+const L = {
+  why: { en: 'Why it fits you', hi: 'आपके लिए क्यों', pa: 'ਤੁਹਾਡੇ ਲਈ ਕਿਉਂ', gu: 'તમારા માટે કેમ' },
+  confirm: { en: 'Please confirm', hi: 'कृपया पुष्टि करें', pa: 'ਕਿਰਪਾ ਕਰਕੇ ਪੁਸ਼ਟੀ ਕਰੋ', gu: 'કૃપા કરીને ખાતરી કરો' },
+  verified: { en: 'Verified', hi: 'जाँचा हुआ', pa: 'ਜਾਂਚਿਆ', gu: 'ચકાસાયેલ' },
+  unverified: { en: 'Check official site', hi: 'आधिकारिक साइट देखें', pa: 'ਸਰਕਾਰੀ ਸਾਈਟ ਵੇਖੋ', gu: 'સત્તાવાર સાઇટ જુઓ' },
+  unverifiedNote: {
+    en: 'From a copy of myScheme (the government scheme portal). Details may have changed: confirm on the official page before applying.',
+    hi: 'myScheme (सरकारी योजना पोर्टल) की एक कॉपी से। जानकारी बदल चुकी हो सकती है: आवेदन से पहले आधिकारिक पेज पर पुष्टि करें।',
+    pa: 'myScheme (ਸਰਕਾਰੀ ਯੋਜਨਾ ਪੋਰਟਲ) ਦੀ ਇੱਕ ਕਾਪੀ ਤੋਂ। ਜਾਣਕਾਰੀ ਬਦਲ ਚੁੱਕੀ ਹੋ ਸਕਦੀ ਹੈ: ਅਰਜ਼ੀ ਤੋਂ ਪਹਿਲਾਂ ਸਰਕਾਰੀ ਪੰਨੇ ’ਤੇ ਪੁਸ਼ਟੀ ਕਰੋ।',
+    gu: 'myScheme (સરકારી યોજના પોર્ટલ) ની એક નકલમાંથી. વિગતો બદલાઈ ગઈ હોઈ શકે: અરજી પહેલાં સત્તાવાર પાના પર ખાતરી કરો.',
+  },
+};
 
 const CATEGORY_COLORS: Record<string, { bg: string; text: string; icon: string }> = {
   Agriculture: { bg: '#D1FAE5', text: '#065F46', icon: '🌾' },
@@ -164,6 +179,11 @@ export const SchemeList: React.FC<SchemeListProps> = ({ schemes, isLoading, lang
                 <div className="flex items-start justify-between gap-2">
                   <h3 className="font-bold text-gray-900 text-sm leading-tight">{displayScheme.title}</h3>
                   <div className="flex items-center gap-2 shrink-0">
+                    {scheme.verified !== undefined && (
+                      <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${scheme.verified ? 'bg-green-50 text-green-700' : 'bg-amber-50 text-amber-700'}`}>
+                        {tr(language, scheme.verified ? L.verified : L.unverified)}
+                      </span>
+                    )}
                     <span
                       className="text-[10px] font-black uppercase px-2 py-0.5 rounded-full"
                       style={{ background: colors.bg, color: colors.text }}
@@ -203,6 +223,18 @@ export const SchemeList: React.FC<SchemeListProps> = ({ schemes, isLoading, lang
               className="overflow-hidden"
             >
               <div className="px-4 pb-4 space-y-3 border-t border-gray-50">
+                {!!scheme.reasons?.length && (
+                  <div className="pt-3">
+                    <p className="text-[10px] font-black uppercase tracking-wider text-gray-400">{tr(language, L.why)}</p>
+                    <ul className="text-sm text-gray-700 list-disc pl-5">{scheme.reasons.map(r => <li key={r}>{r}</li>)}</ul>
+                  </div>
+                )}
+                {!!scheme.to_confirm?.length && (
+                  <div className="rounded-xl bg-amber-50 border border-amber-100 px-3 py-2">
+                    <p className="text-[10px] font-black uppercase tracking-wider text-amber-700">{tr(language, L.confirm)}</p>
+                    <ul className="text-sm text-amber-900 list-disc pl-5">{scheme.to_confirm.map(c => <li key={c}>{c}</li>)}</ul>
+                  </div>
+                )}
                 <div className="flex items-start gap-2 pt-3">
                   <CheckCircle2 size={14} className="text-green-500 mt-0.5 shrink-0" />
                   <div>
@@ -224,19 +256,25 @@ export const SchemeList: React.FC<SchemeListProps> = ({ schemes, isLoading, lang
 
                 <div className="border-t border-gray-100 pt-3">
                   <DocumentChecklist
-                    requiredDocs={scheme.required_documents || []}
+                    requiredDocs={scheme.required_documents?.length ? scheme.required_documents
+                      : (scheme.doc_types || []).map(d => docName(d as DocType, language))}
                     userDocs={profile?.documents || []}
                     language={language}
                   />
                 </div>
 
-                <button
+                {scheme.verified === false && (
+                  <p className="text-xs text-amber-800 bg-amber-50 rounded-lg px-3 py-2">{tr(language, L.unverifiedNote)}</p>
+                )}
+                <a
+                  href={scheme.url || 'https://www.myscheme.gov.in'}
+                  target="_blank" rel="noopener noreferrer"
                   className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl text-xs font-bold transition-all"
                   style={{ background: '#FFF7ED', color: '#D97706' }}
                 >
                   <ExternalLink size={12} />
                   {tr(language, { en: 'View Details & Apply', hi: 'विवरण देखें और आवेदन करें', pa: 'ਵੇਰਵੇ ਵੇਖੋ ਅਤੇ ਅਰਜ਼ੀ ਦਿਓ', gu: 'વિગતો જુઓ અને અરજી કરો' })}
-                </button>
+                </a>
               </div>
             </motion.div>
           </motion.div>

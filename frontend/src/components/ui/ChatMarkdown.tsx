@@ -44,7 +44,7 @@ const components: Components = {
 const BOLD_ITEM = /\*\*[^*\n]+\*\*\s*(?:\([^)\n]*\)\s*)?[–:-]/g;
 
 /** The AI sometimes runs a list of schemes into one paragraph; split it into bullets. */
-export function listifySchemes(text: string): string {
+function listifySchemes(text: string): string {
   return text.split(/\n{2,}/).map(par => {
     if (/^\s*([-*+]|\d+\.)\s/m.test(par) || (par.match(BOLD_ITEM) ?? []).length < 2) return par;
     const items = par.split(/(?<=[।.!?)])\s+(?=\*\*[^*\n]+\*\*\s*(?:\([^)\n]*\)\s*)?[–:-])/);

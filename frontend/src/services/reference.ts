@@ -14,7 +14,7 @@ export interface SchemeRule {
   checkable: boolean;
 }
 
-export interface Benefit {
+interface Benefit {
   kind: 'yearly' | 'one_time' | 'cover' | 'pension';
   amount: number;
   max_amount?: number;

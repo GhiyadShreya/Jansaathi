@@ -3,7 +3,7 @@ import type { DocCheck, DocType } from '../services/api';
 
 type L = Record<Language, string>;
 
-export const DOC_NAMES: Record<DocType, L> = {
+const DOC_NAMES: Record<DocType, L> = {
   aadhaar: { en: 'Aadhaar card', hi: 'आधार कार्ड', pa: 'ਆਧਾਰ ਕਾਰਡ', gu: 'આધાર કાર્ડ' },
   pan: { en: 'PAN card', hi: 'पैन कार्ड', pa: 'ਪੈਨ ਕਾਰਡ', gu: 'પાન કાર્ડ' },
   income: { en: 'Income certificate', hi: 'आय प्रमाण पत्र', pa: 'ਆਮਦਨ ਸਰਟੀਫਿਕੇਟ', gu: 'આવકનો દાખલો' },

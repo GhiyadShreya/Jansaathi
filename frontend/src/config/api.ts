@@ -1,5 +1,5 @@
 /**
- * VITE_API_URL should be the backend ORIGIN, e.g. https://jansaathi-api.onrender.com
+ * VITE_API_URL should be the backend ORIGIN, e.g. https://api.example.com
  * A trailing "/api" or "/" is tolerated and stripped, so both
  * "https://host" and "https://host/api" work.
  */
