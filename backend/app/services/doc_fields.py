@@ -121,7 +121,8 @@ def extract(text: str) -> dict:
         out["father"] = next((r for r in relations if re.fullmatch(r"[A-Za-z .]+", r)), relations[0])
 
     # The label may be misread ("DOB" as "008"), so allow a few characters between it and the date.
-    if m := re.search(r"(?:dob|date of birth|birth|जन्म तिथि|જન્મ તારીખ|ਜਨਮ ਮਿਤੀ)[^\n]{0,12}?(\d{1,2}[/.-]\d{1,2}[/.-]\d{4})", t, re.I):
+    # PAN prints the date on the line below its label.
+    if m := re.search(r"(?:dob|date of birth|birth|जन्म तिथि|जन्म की तारीख|જન્મ તારીખ|ਜਨਮ ਮਿਤੀ)[^\n]{0,12}?(?:(?:\s*\n){1,3}[^\n\d]{0,4})?(\d{1,2}[/.-]\d{1,2}[/.-]\d{4})", t, re.I):
         if d := _date(m.group(1)):
             out["birth"] = d.isoformat()
     elif m := re.search(r"(?:year of birth|yob|जन्म वर्ष)[^\d]{0,6}(\d{4})", t, re.I):
@@ -153,6 +154,10 @@ def extract(text: str) -> dict:
     return out
 
 
+# 4th letter: the holder type (P person, C company, H family, F firm, A AOP, T trust, B BOI, L, J, G).
+PAN_NUMBER = re.compile(r"\b[A-Z]{3}[ABCFGHJLPT][A-Z]\d{4}[A-Z]\b")
+
+
 def classify(text: str) -> str:
     """The document type whose markers appear, preferring the one whose template is most complete."""
     low = normalise(text).lower()
@@ -168,6 +173,8 @@ def classify(text: str) -> str:
             best, best_score = doc_type, score
     if best == "unknown" and "aadhaar" in fields:
         best = "aadhaar"  # a valid Aadhaar number alone is strong evidence
+    elif best == "unknown" and PAN_NUMBER.search(normalise(text)):
+        best = "pan"  # so is a PAN number (often the only clear text in a small or soft photo of the card)
     return best
 
 

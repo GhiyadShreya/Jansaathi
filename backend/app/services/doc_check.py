@@ -4,6 +4,7 @@ import asyncio
 import io
 import json
 import re
+import threading
 import time
 from typing import Any
 
@@ -26,12 +27,20 @@ def _words(text: str) -> int:
     return len(re.findall(r"[A-Za-z\u0900-\u0aff]{3,}", text))
 
 
+_deadline = threading.local()  # when the current document's reading must stop (set per reading thread)
+
+
 def _tesseract(img: Image.Image, sparse: bool = False) -> str:
     config = "--psm 11" if sparse else ""  # 11: scattered text, as on ID cards
+    left = getattr(_deadline, "at", 0) - time.monotonic()
+    timeout = max(1.0, left) if getattr(_deadline, "at", 0) else 0  # one slow pass mustn't overrun the budget
     try:
-        return pytesseract.image_to_string(img, lang="eng+hin+guj+pan", config=config)
-    except pytesseract.TesseractError:
-        return pytesseract.image_to_string(img, config=config)
+        try:
+            return pytesseract.image_to_string(img, lang="eng+hin+guj+pan", config=config, timeout=timeout)
+        except pytesseract.TesseractError:
+            return pytesseract.image_to_string(img, config=config, timeout=timeout)
+    except RuntimeError:  # pytesseract's timeout
+        return ""
 
 
 class LockedPdf(Exception):
@@ -44,6 +53,16 @@ def _score(text: str, expected: str) -> tuple:
     fields = doc_fields.extract(text)
     matched = doc_type != "unknown" and doc_fields.template_check(doc_type, fields)["matched"]
     return (doc_type == expected if expected else doc_type != "unknown", doc_type != "unknown", matched, len(fields), _words(text))
+
+
+def _clearly_other(text: str, expected: str) -> bool:
+    """The reading already shows another document by its own ID number or complete template:
+    reading it more ways won't turn it into the expected one."""
+    doc_type = doc_fields.classify(text)
+    if not expected or doc_type in ("unknown", expected):
+        return False
+    fields = doc_fields.extract(text)
+    return doc_type in fields or doc_fields.template_check(doc_type, fields)["matched"]
 
 
 def _gaps(profile: list[float], min_gap: int) -> list[tuple[int, int]]:
@@ -134,19 +153,25 @@ def _best_reading(img: Image.Image, expected: str) -> tuple[str, str]:
     best_text, best_how, best = "", "", None
     quality = photo_quality(img)
     started = time.monotonic()
-    for how, read in _variants(img):
-        if best is not None and not best[1] and quality:
-            return best_text, f"too {quality}"  # first reading found nothing and the photo is poor: say so now
-        if best is not None and time.monotonic() - started > TIME_BUDGET_S:
-            break
-        if how.startswith("turned") and best and best[1]:
-            continue  # the document was already recognised upright: turning it won't help
-        text = read()
-        score = _score(text, expected)
-        if best is None or score > best:
-            best_text, best_how, best = text, how, score
-        if best[0] and best[2]:  # the expected document, template complete: good enough
-            break
+    _deadline.at = started + TIME_BUDGET_S
+    try:
+        for how, read in _variants(img):
+            if best is not None and not best[1] and quality:
+                return best_text, f"too {quality}"  # first reading found nothing and the photo is poor: say so now
+            if best is not None and time.monotonic() - started > TIME_BUDGET_S:
+                break
+            if how.startswith("turned") and best and best[1]:
+                continue  # the document was already recognised upright: turning it won't help
+            text = read()
+            score = _score(text, expected)
+            if best is None or score > best:
+                best_text, best_how, best = text, how, score
+            if best[0] and best[2]:  # the expected document, template complete: good enough
+                break
+            if not best[0] and _clearly_other(best_text, expected):
+                break  # e.g. a PAN card in the Aadhaar slot: say so now
+    finally:
+        _deadline.at = 0
     return best_text, best_how
 
 
