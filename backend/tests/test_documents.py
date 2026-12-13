@@ -93,3 +93,15 @@ def test_cards_printed_side_by_side_are_read_separately():
     blocks = _blocks(page)
     assert len(blocks) == 2 and all(b.width < 700 for b in blocks)
     assert _blocks(Image.new("L", (800, 500), 255)) == []
+
+
+def test_pan_date_on_the_line_below_its_label():
+    text = "नाम / Name\n\nGURPREET SINGH\nजन्म की ante / Date of Birth\n\n14/03/1986\n"
+    assert extract(text)["birth"] == "1986-03-14"
+
+
+def test_pan_number_alone_identifies_a_pan_card():
+    # A small, soft photo: the headings are garbled but the PAN number is clear.
+    garbled = "हा रणਅਨ ਖਲ 60# ਗਾ बे कक ABCPS1234K anu are ਘਾਲ Cnet TA 2૯#૭"
+    assert classify(garbled) == "pan"
+    assert classify("ref ABCDE1234F") == "unknown"  # 4th letter isn't a PAN holder type
