@@ -31,9 +31,12 @@ GROQ_FALLBACK_MODEL = os.getenv("GROQ_FALLBACK_MODEL", "openai/gpt-oss-120b").st
 OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
 OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "llama3.2")
 OLLAMA_KEEP_ALIVE = os.getenv("OLLAMA_KEEP_ALIVE", "30m")
-OLLAMA_TIMEOUT = float(os.getenv("OLLAMA_TIMEOUT", "45"))
+OLLAMA_TIMEOUT = float(os.getenv("OLLAMA_TIMEOUT", "45"))  # quick local tasks (document details)
 # Ollama's default window is small enough to silently cut off the scheme facts in the prompt.
 OLLAMA_NUM_CTX = int(os.getenv("OLLAMA_NUM_CTX", "4096"))
+# On a CPU-only machine a small model reads the long chat prompt slowly: more time, a shorter answer.
+OLLAMA_CHAT_TIMEOUT = float(os.getenv("OLLAMA_CHAT_TIMEOUT", "120"))
+OLLAMA_MAX_TOKENS = int(os.getenv("OLLAMA_MAX_TOKENS", "512"))
 
 
 # Which model answered the last _call_ai in this request ("groq" or "ollama").
@@ -111,7 +114,8 @@ class AIKeyNotSet(RuntimeError):
     """No Groq key is configured and no Ollama server answered."""
 
 
-async def _call_ollama(system_prompt, user_message, json_mode=False, max_tokens=400, history=None) -> str:
+async def _call_ollama(system_prompt, user_message, json_mode=False, max_tokens=400, history=None,
+                       timeout=OLLAMA_TIMEOUT) -> str:
     payload: dict[str, Any] = {
         "model": OLLAMA_MODEL, "stream": False, "keep_alive": OLLAMA_KEEP_ALIVE,
         "options": {"temperature": 0, "num_predict": max_tokens, "num_ctx": OLLAMA_NUM_CTX},
@@ -120,7 +124,7 @@ async def _call_ollama(system_prompt, user_message, json_mode=False, max_tokens=
     }
     if json_mode:
         payload["format"] = "json"
-    async with httpx.AsyncClient(timeout=OLLAMA_TIMEOUT) as client:
+    async with httpx.AsyncClient(timeout=timeout) as client:
         resp = await client.post(f"{OLLAMA_BASE_URL}/api/chat", json=payload)
         resp.raise_for_status()
         return resp.json()["message"]["content"].strip()
@@ -205,8 +209,12 @@ async def _call_ai(
     if not local_ok:
         raise RuntimeError("Groq is unavailable and this task is too slow for the local model.")
     try:
-        reply = (await _call_ollama(local[0], local[1], local[3], local[2], history) if local
-                 else await _call_ollama(system_prompt, user_message, json_mode, max_tokens, history))
+        if local:
+            reply = await _call_ollama(local[0], local[1], local[3], min(local[2], OLLAMA_MAX_TOKENS), history,
+                                       timeout=OLLAMA_CHAT_TIMEOUT)
+        else:
+            reply = await _call_ollama(system_prompt, user_message, json_mode, min(max_tokens, OLLAMA_MAX_TOKENS),
+                                       history, timeout=OLLAMA_CHAT_TIMEOUT)
         _provider.set("ollama")
         return reply
     except Exception as e:
