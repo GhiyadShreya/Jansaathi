@@ -40,7 +40,6 @@ export function useChat(profile: UserProfile, language: Language) {
     const { reply, segments } = await getChatReply(text, profile, language);
     setIsThinking(false);
     setChatHistory(prev => [...prev, { role: 'ai', text: reply }]);
-    // Segments: spoken part by part, the avatar's mood following each part.
     if (segments) speakSegments(segments, language);
     else speak(reply, language);
   };

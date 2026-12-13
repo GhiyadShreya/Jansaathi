@@ -74,13 +74,12 @@ def save_notifications(notifications: list):
 
 
 def push_notification(notification: dict):
-    """Add a new notification to the store"""
     existing = load_notifications()
     ids = {n["id"] for n in existing}
     
     if notification["id"] not in ids:
         notification["timestamp"] = "Just now"
-        existing.insert(0, notification)  # newest first
+        existing.insert(0, notification)
         save_notifications(existing)
         logger.info(f"Pushed notification: {notification['title']}")
     else:
@@ -88,7 +87,6 @@ def push_notification(notification: dict):
 
 
 def seed_demo_notifications():
-    """Seed initial demo notifications on first run"""
     existing = load_notifications()
     if not existing:
         logger.info("Seeding demo notifications...")
@@ -101,7 +99,6 @@ def seed_demo_notifications():
 
 
 def run_scheduler():
-    """Main scheduler loop"""
     logger.info("🔔 JanSaathi Notification Engine started")
     seed_demo_notifications()
     
@@ -110,7 +107,6 @@ def run_scheduler():
     while True:
         now = datetime.now()
         
-        # Weekly notifications
         if now - last_weekly > timedelta(days=7):
             for n in SCHEDULED_NOTIFICATIONS:
                 if n.get("trigger") == "weekly":

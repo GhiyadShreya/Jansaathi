@@ -10,11 +10,15 @@ import { AppStep, Language, Notification, Scheme, UserProfile } from '../types';
 import { getMatchedSchemes } from '../services/api';
 import { speak, speakWelcome, stopSpeaking } from '../services/tts';
 import { createEmptyProfile, storage } from '../services/storage';
+import { resetGuides } from './useGuide';
 
 export type Tab = 'dashboard' | 'profile' | 'chat' | 'verify';
 
 interface SaveProfileOptions {
   useWelcomeGreeting?: boolean;
+  language?: Language;
+  /** The profile to match on, when it was set in the same tick (state isn't updated yet). */
+  profile?: UserProfile;
 }
 
 export function useAppState() {
@@ -26,6 +30,8 @@ export function useAppState() {
   const [isLoadingSchemes, setIsLoadingSchemes] = useState(false);
   const [notifications, setNotifications] = useState<Notification[]>(storage.getNotifications());
   const [showNotifications, setShowNotifications] = useState(false);
+  /** Tab guides start once the greeting after the questionnaire has finished. */
+  const [guideReady, setGuideReady] = useState(false);
 
   useEffect(() => {
     storage.saveProfile(profile);
@@ -40,6 +46,8 @@ export function useAppState() {
     setShowNotifications(false);
     storage.clearProfile();
     storage.clearChatHistory();
+    resetGuides();
+    setGuideReady(false);
     setAppStep('dashboard');
   };
 
@@ -82,24 +90,28 @@ export function useAppState() {
     setIsLoadingSchemes(true);
     setActiveTab('dashboard');
 
-    const matched = await getMatchedSchemes(profile, language);
+    const current = options?.profile ?? profile;
+    const lang = options?.language ?? language;
+    const matched = await getMatchedSchemes(current, lang);
     setSchemes(matched);
     setIsLoadingSchemes(false);
 
     if (options?.useWelcomeGreeting) {
-      speakWelcome(language);
+      // The timer covers a greeting that was interrupted (its onEnd never fires).
+      const ready = window.setTimeout(() => setGuideReady(true), 8000);
+      speakWelcome(lang, () => { window.clearTimeout(ready); setGuideReady(true); });
       return;
     }
 
-    const msg = language === 'hi'
-      ? `${profile.name || 'आपके'} के लिए ${matched.length} योजनाएँ मिली हैं!`
-      : language === 'pa'
-      ? `${profile.name || 'ਤੁਹਾਡੇ'} ਲਈ ${matched.length} ਯੋਜਨਾਵਾਂ ਮਿਲ ਗਈਆਂ!`
-      : language === 'gu'
-      ? `${profile.name || 'તમારા'} માટે ${matched.length} યોજનાઓ મળી છે!`
-      : `Found ${matched.length} schemes for ${profile.name || 'you'}!`;
+    const msg = lang === 'hi'
+      ? `${current.name || 'आपके'} के लिए ${matched.length} योजनाएँ मिली हैं!`
+      : lang === 'pa'
+      ? `${current.name || 'ਤੁਹਾਡੇ'} ਲਈ ${matched.length} ਯੋਜਨਾਵਾਂ ਮਿਲ ਗਈਆਂ!`
+      : lang === 'gu'
+      ? `${current.name || 'તમારા'} માટે ${matched.length} યોજનાઓ મળી છે!`
+      : `Found ${matched.length} schemes for ${current.name || 'you'}!`;
 
-    speak(msg, language);
+    speak(msg, lang);
   };
 
   const handleMarkRead = (id: string) => {
@@ -110,8 +122,28 @@ export function useAppState() {
     storage.saveNotifications(updated);
   };
 
+  const hasSavedProfile = () => Boolean(storage.getProfile().name);
+
+  /** Returning user: restore the saved profile and match again (on the device when offline). */
+  const resumeSession = (lang: Language) => {
+    stopSpeaking();
+    const saved = storage.getProfile();
+    setLanguageState(lang);
+    setProfile(saved);
+    setActiveTab('dashboard');
+    setAppStep('dashboard');
+    void handleSaveProfile({ profile: saved, language: lang });
+  };
+
+  /** Start over for a new person (e.g. a shared phone at a CSC centre): forget this profile. */
   const handleRestartIntro = () => {
     stopSpeaking();
+    storage.clearProfile();
+    storage.clearChatHistory();
+    resetGuides();
+    setGuideReady(false);
+    setProfile(createEmptyProfile());
+    setSchemes([]);
     setAppStep('genie');
   };
 
@@ -140,10 +172,13 @@ export function useAppState() {
     setShowNotifications,
     unreadCount,
     tabConfig,
+    guideReady,
     startFreshSession,
     handleActionSelect,
     handleSaveProfile,
     handleMarkRead,
     handleRestartIntro,
+    hasSavedProfile,
+    resumeSession,
   };
 }

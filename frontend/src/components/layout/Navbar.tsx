@@ -1,9 +1,10 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Bell, Globe, WifiLow } from 'lucide-react';
 import { motion } from 'motion/react';
 import { Language, UserProfile, LANGUAGES, AppStep } from '../../types';
 import { Logo } from '../Logo';
 import { setLowDataMode, useLowDataMode } from '../../utils/lowData';
+import { RestartButton } from '../RestartButton';
 
 const LOW_DATA_LABEL: Record<Language, { on: string; off: string }> = {
   en: { on: 'Low-data mode is on: avatar hidden, voice kept', off: 'Low-data mode: hide the avatar, keep the voice' },
@@ -38,13 +39,16 @@ interface NavbarProps {
   setShowNotifications: (val: boolean) => void;
   setAppStep: (step: AppStep) => void;
   renderNotificationPanel: React.ReactNode;
+  onRestart: () => void;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
   language, setLanguage, profile,
   unreadCount, showNotifications, setShowNotifications,
-  setAppStep, renderNotificationPanel,
-}) => (
+  setAppStep, renderNotificationPanel, onRestart,
+}) => {
+  const [menuOpen, setMenuOpen] = useState(false);
+  return (
   <nav
     className="sticky top-0 z-40 backdrop-blur-xl border-b"
     style={{ background: 'rgba(255,255,255,0.92)', borderColor: '#F0EDE8' }}
@@ -53,7 +57,6 @@ export const Navbar: React.FC<NavbarProps> = ({
       <Logo size="md" />
 
       <div className="flex items-center gap-3">
-        {/* Desktop language switcher */}
         <div className="hidden md:flex items-center gap-1 p-1 rounded-2xl" style={{ background: '#F5F0EB' }}>
           {(Object.keys(LANGUAGES) as Language[]).map(l => (
             <button
@@ -70,7 +73,6 @@ export const Navbar: React.FC<NavbarProps> = ({
           ))}
         </div>
 
-        {/* Mobile language toggle */}
         <button
           className="md:hidden flex items-center gap-1 px-3 py-2 rounded-xl text-xs font-bold"
           style={{ background: '#FFF7ED', color: '#D97706' }}
@@ -82,7 +84,6 @@ export const Navbar: React.FC<NavbarProps> = ({
 
         <LowDataToggle language={language} />
 
-        {/* Notifications bell */}
         <div className="relative">
           <button
             onClick={() => setShowNotifications(!showNotifications)}
@@ -103,22 +104,39 @@ export const Navbar: React.FC<NavbarProps> = ({
           {renderNotificationPanel}
         </div>
 
-        {/* Profile avatar */}
         <div className="flex items-center gap-2 pl-3 border-l" style={{ borderColor: '#F0EDE8' }}>
           <div className="hidden sm:block text-right">
             <p className="text-xs font-bold text-gray-800">{profile.name || 'Guest'}</p>
             <p className="text-[10px] text-gray-400">{profile.state || 'Set location'}</p>
           </div>
-          <div
-            className="w-9 h-9 rounded-2xl overflow-hidden flex items-center justify-center"
-            style={{ background: 'linear-gradient(135deg, #FF6B35, #F59E0B)' }}
-          >
-            <span className="text-white text-sm font-black">
-              {profile.name ? profile.name[0].toUpperCase() : '?'}
-            </span>
+          <div className="relative">
+            <button
+              onClick={() => setMenuOpen(o => !o)}
+              aria-haspopup="menu" aria-expanded={menuOpen}
+              aria-label={profile.name || 'Profile'}
+              className="w-9 h-9 rounded-2xl overflow-hidden flex items-center justify-center hover:scale-105 transition-transform"
+              style={{ background: 'linear-gradient(135deg, #FF6B35, #F59E0B)' }}
+            >
+              <span className="text-white text-sm font-black">
+                {profile.name ? profile.name[0].toUpperCase() : '?'}
+              </span>
+            </button>
+            {menuOpen && (
+              <>
+                <div className="fixed inset-0 z-40" onClick={() => setMenuOpen(false)} />
+                <div role="menu" className="absolute right-0 top-full mt-2 z-50 w-72 rounded-2xl bg-white shadow-xl border border-[#F0EDE8] p-4 space-y-3">
+                  <div>
+                    <p className="font-black text-gray-900">{profile.name || 'Guest'}</p>
+                    <p className="text-xs text-gray-500">{[profile.age && `${profile.age}`, profile.state].filter(Boolean).join(' · ')}</p>
+                  </div>
+                  <RestartButton language={language} onRestart={() => { setMenuOpen(false); onRestart(); }} />
+                </div>
+              </>
+            )}
           </div>
         </div>
       </div>
     </div>
   </nav>
-);
+  );
+};

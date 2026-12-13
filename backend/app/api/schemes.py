@@ -4,6 +4,12 @@ from fastapi import APIRouter
 
 from app.models.models import SchemeRequest
 from app.services.ai import get_matched_schemes
+from app.services.documents import doc_types_for
+from dataclasses import asdict
+
+from app.services.documents import REQUIRED
+from app.services.eligibility import RULES, filter_schemes, scheme_code
+from app.services.scheme_reference import BENEFITS, SCHEMES
 
 router = APIRouter()
 
@@ -122,7 +128,23 @@ def _rule_based_match(profile: dict, language: str) -> list[dict]:
         matched_ids.append("mudra")
 
     by_id = {s["id"]: s for s in _get_demo_schemes(language)}
-    return [by_id[i] for i in matched_ids if i in by_id]
+    kept, _ = filter_schemes([by_id[i] for i in matched_ids if i in by_id], profile)
+    return kept
+
+
+def _with_documents(schemes: list[dict]) -> list[dict]:
+    """Adds the scheme code and the document types it needs (used by the Verify tab)."""
+    return [{**s, "code": scheme_code(s), "doc_types": doc_types_for(s)} for s in schemes]
+
+
+@router.get("/reference")
+async def reference():
+    """Verified scheme facts, rules, documents and amounts; the app caches this for offline use."""
+    return {"schemes": [
+        {"code": code, "name": name, "hindi_name": hindi, "facts": facts, "url": url,
+         "doc_types": list(REQUIRED.get(code, ())), "rule": asdict(RULES[code]), "benefit": BENEFITS.get(code)}
+        for name, code, hindi, facts, url in SCHEMES
+    ]}
 
 
 @router.get("/demo")
@@ -137,10 +159,10 @@ async def match_schemes(request: SchemeRequest):
             profile=request.profile.model_dump(),
             language=request.language.value,
         )
-        return {"schemes": _normalize_scheme_language(schemes, request.language.value)}
+        return {"schemes": _with_documents(_normalize_scheme_language(schemes, request.language.value))}
     except Exception as e:
         return {
-            "schemes": _rule_based_match(request.profile.model_dump(), request.language.value),
+            "schemes": _with_documents(_rule_based_match(request.profile.model_dump(), request.language.value)),
             "fallback": True,
             "error": str(e),
         }

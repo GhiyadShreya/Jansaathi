@@ -18,7 +18,6 @@
     color: #1A1A2E;
   }
 
-  /* Custom scrollbar */
   ::-webkit-scrollbar {
     width: 4px;
     height: 4px;
@@ -34,7 +33,6 @@
     background: #D97706;
   }
 
-  /* Hide scrollbar for tab nav */
   .no-scrollbar::-webkit-scrollbar {
     display: none;
   }
@@ -54,7 +52,6 @@
     font-family: 'Baloo 2', 'Baloo Bhai 2', 'Baloo Paaji 2', cursive;
   }
 
-  /* Gradient text utility */
   .text-gradient-saffron {
     background: linear-gradient(135deg, #FF6B35, #F59E0B);
     -webkit-background-clip: text;
@@ -62,10 +59,15 @@
     background-clip: text;
   }
 
-  /* Glass morphism card */
   .glass {
     background: rgba(255, 255, 255, 0.8);
     backdrop-filter: blur(12px);
     -webkit-backdrop-filter: blur(12px);
   }
 }
+
+@keyframes guide-glow {
+  0%, 100% { box-shadow: 0 0 0 3px rgba(251, 146, 60, 0.9), 0 0 0 6px rgba(251, 146, 60, 0.25); }
+  50% { box-shadow: 0 0 0 3px rgba(251, 146, 60, 0.9), 0 0 0 12px rgba(251, 146, 60, 0); }
+}
+.guide-highlight { animation: guide-glow 1.4s ease-in-out infinite; }

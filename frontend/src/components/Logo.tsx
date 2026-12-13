@@ -9,7 +9,6 @@ export const Logo: React.FC<LogoProps> = ({ size = 'md' }) => {
 
   return (
     <div className="flex items-center gap-2.5">
-      {/* Icon mark */}
       <svg width={dim} height={dim} viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">
         <defs>
           <linearGradient id="logoGrad" x1="0%" y1="0%" x2="100%" y2="100%">
@@ -22,13 +21,10 @@ export const Logo: React.FC<LogoProps> = ({ size = 'md' }) => {
           </linearGradient>
         </defs>
 
-        {/* Background shape */}
         <rect width="48" height="48" rx="13" fill="url(#logoGrad)" />
 
-        {/* Ashoka wheel hint - simplified */}
         <circle cx="24" cy="18" r="8" fill="none" stroke="white" strokeWidth="1.5" opacity="0.6" />
         <circle cx="24" cy="18" r="2" fill="white" opacity="0.8" />
-        {/* Spokes */}
         {[0, 30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 330].map((deg, i) => (
           <line
             key={i}
@@ -42,7 +38,6 @@ export const Logo: React.FC<LogoProps> = ({ size = 'md' }) => {
           />
         ))}
 
-        {/* Hand/helping icon */}
         <path
           d="M14 32 C14 28 17 26 20 26 L26 26 C28 26 30 24 30 22 L30 20 C30 19 31 18 32 18 L34 18 C35 18 36 19 36 20 L36 28 C36 32 33 36 28 36 L18 36 C15.8 36 14 34.2 14 32 Z"
           fill="white"
@@ -54,7 +49,6 @@ export const Logo: React.FC<LogoProps> = ({ size = 'md' }) => {
         />
       </svg>
 
-      {/* Text */}
       <div>
         <h1
           className={`font-black leading-none tracking-tight ${size === 'sm' ? 'text-lg' : size === 'md' ? 'text-xl' : 'text-2xl'}`}

@@ -1,14 +1,6 @@
-"""
-TTS endpoints with persistent local audio caching.
+"""ElevenLabs text-to-speech with a disk cache and optional Rhubarb lip-sync data.
 
-Provider: ElevenLabs (default), or Speakatoo when only SPEAKATOO_API_KEY is set.
-Force one with TTS_PROVIDER=elevenlabs|speakatoo.
-
-The cache is split by category so we can keep demo clips predictable:
-  - choose_language
-  - welcome
-  - chat_response
-  - generic
+Without ELEVENLABS_API_KEY / ELEVENLABS_VOICE_ID the frontend falls back to the browser's voice.
 """
 
 from __future__ import annotations
@@ -23,89 +15,64 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
-from urllib.parse import urljoin
 
 import httpx
+from dotenv import load_dotenv
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
-from dotenv import load_dotenv
+
+from app.services.visemes import track_from_alignment
 
 load_dotenv(Path(__file__).resolve().parents[2] / ".env")
 
 router = APIRouter()
 
-SPEAKATOO_BASE_URL = os.getenv("SPEAKATOO_BASE_URL", "https://www.speakatoo.com").rstrip("/")
-SPEAKATOO_API_URL = os.getenv("SPEAKATOO_API_URL", f"{SPEAKATOO_BASE_URL}/api/v1/voiceapi")
-SPEAKATOO_API_KEY = os.getenv("SPEAKATOO_API_KEY", "").strip()
-SPEAKATOO_USERNAME = (os.getenv("SPEAKATOO_USERNAME") or os.getenv("SPEAKATOO_EMAIL", "")).strip()
-SPEAKATOO_PASSWORD = os.getenv("SPEAKATOO_PASSWORD", "").strip()
-SPEAKATOO_ENGINE = os.getenv("SPEAKATOO_TTS_ENGINE", "neural")
-SPEAKATOO_FORMAT = os.getenv("SPEAKATOO_TTS_FORMAT", "wav").lower()
+SUPPORTED_LANGS = ("en", "hi", "pa", "gu")
+SUPPORTED_CATEGORIES = ("choose_language", "welcome", "chat_response", "generic")
+PRESET_CATEGORIES = ("choose_language", "welcome")
+TTS_TIMEOUT = float(os.getenv("TTS_TIMEOUT", "12"))  # seconds to wait for ElevenLabs
 
-# --- ElevenLabs ----------------------------------------------------------------
+
 ELEVENLABS_API_KEY = os.getenv("ELEVENLABS_API_KEY", "").strip()
 ELEVENLABS_BASE_URL = os.getenv("ELEVENLABS_BASE_URL", "https://api.elevenlabs.io").rstrip("/")
-# English and Hindi use eleven_multilingual_v2: the most natural-sounding model, about 3x
-# faster than v3 (0.9 s vs 2.6 s for a sentence), and it accepts previous_text/next_text so
-# chunks of one reply join smoothly. Gujarati and Punjabi need eleven_v3 (v2 has neither).
-# ELEVENLABS_MODEL_ID overrides every language; ELEVENLABS_MODEL_ID_<LANG> one language.
-ELEVENLABS_MODEL_ID = os.getenv("ELEVENLABS_MODEL_ID", "").strip()
-_DEFAULT_MODELS = {"en": "eleven_multilingual_v2", "hi": "eleven_multilingual_v2", "pa": "eleven_v3", "gu": "eleven_v3"}
-# mp3_* or wav_* only: those play in every browser. MP3 is converted for Rhubarb by mpg123.
-ELEVENLABS_OUTPUT_FORMAT = os.getenv("ELEVENLABS_OUTPUT_FORMAT", "mp3_44100_128").strip().lower()
-# One multilingual voice for all languages; per-language overrides are optional.
+
+# One multilingual voice for every language; ELEVENLABS_VOICE_ID_<LANG> overrides one language.
 ELEVENLABS_VOICE_ID = os.getenv("ELEVENLABS_VOICE_ID", "").strip()
 ELEVENLABS_VOICE_IDS = {
-    lang: (os.getenv(f"ELEVENLABS_VOICE_ID_{lang.upper()}", "").strip() or ELEVENLABS_VOICE_ID)
-    for lang in ("en", "hi", "pa", "gu")
+    lang: os.getenv(f"ELEVENLABS_VOICE_ID_{lang.upper()}", "").strip() or ELEVENLABS_VOICE_ID
+    for lang in SUPPORTED_LANGS
 }
+
+# English and Hindi use eleven_multilingual_v2: the most natural voice, about 3x faster than v3,
+# and it accepts previous_text/next_text so chunks of one reply join smoothly.
+# Gujarati and Punjabi need eleven_v3 (v2 doesn't speak them).
+_DEFAULT_MODELS = {"en": "eleven_multilingual_v2", "hi": "eleven_multilingual_v2", "pa": "eleven_v3", "gu": "eleven_v3"}
+ELEVENLABS_MODEL_ID = os.getenv("ELEVENLABS_MODEL_ID", "").strip()
 ELEVENLABS_MODEL_IDS = {
-    lang: (os.getenv(f"ELEVENLABS_MODEL_ID_{lang.upper()}", "").strip() or ELEVENLABS_MODEL_ID or _DEFAULT_MODELS[lang])
-    for lang in ("en", "hi", "pa", "gu")
+    lang: os.getenv(f"ELEVENLABS_MODEL_ID_{lang.upper()}", "").strip() or ELEVENLABS_MODEL_ID or _DEFAULT_MODELS[lang]
+    for lang in SUPPORTED_LANGS
 }
-# Conversational delivery: a little less stability gives livelier intonation; v3 only accepts
-# stability 0.0 / 0.5 / 1.0, so it keeps its default ("natural").
+
+# Only mp3_* and wav_* play in every browser.
+ELEVENLABS_OUTPUT_FORMAT = os.getenv("ELEVENLABS_OUTPUT_FORMAT", "mp3_44100_128").strip().lower()
+if not ELEVENLABS_OUTPUT_FORMAT.startswith(("mp3_", "wav_")):
+    print(f"[TTS] ELEVENLABS_OUTPUT_FORMAT={ELEVENLABS_OUTPUT_FORMAT} is not mp3_*/wav_*; using mp3_44100_128.")
+    ELEVENLABS_OUTPUT_FORMAT = "mp3_44100_128"
+AUDIO_FORMAT = ELEVENLABS_OUTPUT_FORMAT.split("_", 1)[0]  # file extension: mp3 | wav
+
+# Conversational delivery: slightly lower stability gives livelier intonation.
+# (eleven_v3 only accepts fixed stability values, so it keeps its own defaults.)
 ELEVENLABS_VOICE_SETTINGS = {
     "stability": float(os.getenv("ELEVENLABS_STABILITY", "0.4")),
     "similarity_boost": float(os.getenv("ELEVENLABS_SIMILARITY", "0.8")),
     "style": float(os.getenv("ELEVENLABS_STYLE", "0.15")),
     "use_speaker_boost": True,
-    # Slightly slower than default: easier to follow, especially for first-time users.
-    "speed": float(os.getenv("ELEVENLABS_SPEED", "0.92")),
+    # A little slower than normal: easier to follow for first-time users.
+    "speed": float(os.getenv("ELEVENLABS_SPEED", "0.85")),
 }
 # The fixed prompts (language choice, welcome) are spoken slower still.
-ELEVENLABS_PRESET_SPEED = float(os.getenv("ELEVENLABS_PRESET_SPEED", "0.85"))
-PRESET_CATEGORIES = ("choose_language", "welcome")
-
-
-def _speed_for(category: str) -> float:
-    return ELEVENLABS_PRESET_SPEED if category in PRESET_CATEGORIES else ELEVENLABS_VOICE_SETTINGS["speed"]
-
-TTS_PROVIDER = (os.getenv("TTS_PROVIDER", "").strip().lower()
-                or ("speakatoo" if SPEAKATOO_API_KEY and not ELEVENLABS_API_KEY else "elevenlabs"))
-if TTS_PROVIDER == "elevenlabs":
-    if not ELEVENLABS_OUTPUT_FORMAT.startswith(("mp3_", "wav_")):
-        print(f"[TTS] ELEVENLABS_OUTPUT_FORMAT={ELEVENLABS_OUTPUT_FORMAT} is not mp3_*/wav_*; using mp3_44100_128.")
-        ELEVENLABS_OUTPUT_FORMAT = "mp3_44100_128"
-    AUDIO_FORMAT = ELEVENLABS_OUTPUT_FORMAT.split("_", 1)[0]  # mp3 | wav
-else:
-    AUDIO_FORMAT = SPEAKATOO_FORMAT
-SPEAKATOO_SYNTHESIZE_TYPE = os.getenv("SPEAKATOO_SYNTHESIZE_TYPE", "save")
-
-CACHE_DIR = Path(os.getenv("DATA_DIR", Path(__file__).resolve().parents[2] / "data")) / "tts_cache"
-CACHE_DIR.mkdir(parents=True, exist_ok=True)
-INDEX_PATH = CACHE_DIR / "index.json"
-
-SUPPORTED_LANGS = ("en", "hi", "pa", "gu")
-SUPPORTED_CATEGORIES = ("choose_language", "welcome", "chat_response", "generic")
-
-LANGUAGE_VOICE_IDS = {
-    "en": os.getenv("SPEAKATOO_VOICE_ID_EN", ""),
-    "hi": os.getenv("SPEAKATOO_VOICE_ID_HI", ""),
-    "pa": os.getenv("SPEAKATOO_VOICE_ID_PA", ""),
-    "gu": os.getenv("SPEAKATOO_VOICE_ID_GU", ""),
-}
+ELEVENLABS_PRESET_SPEED = float(os.getenv("ELEVENLABS_PRESET_SPEED", "0.8"))
 
 PRESET_TEXTS: dict[str, dict[str, str]] = {
     "choose_language": {
@@ -121,236 +88,29 @@ PRESET_TEXTS: dict[str, dict[str, str]] = {
     },
 }
 
-_cache_locks: dict[str, asyncio.Lock] = {}  # one per clip, so different clips generate in parallel
 
-# --- Rhubarb Lip Sync (optional) -------------------------------------------------
-# Rhubarb's phonetic recognizer is language-independent. If the binary is missing the
-# viseme endpoints answer 503 and the frontend builds mouth shapes from the audio itself.
-RHUBARB_PATH = os.getenv("RHUBARB_PATH") or shutil.which("rhubarb") or "/opt/rhubarb/rhubarb"
-FFMPEG_PATH = os.getenv("FFMPEG_PATH") or shutil.which("ffmpeg")
-MPG123_PATH = os.getenv("MPG123_PATH") or shutil.which("mpg123")  # small MP3 decoder
-RHUBARB_TIMEOUT = float(os.getenv("RHUBARB_TIMEOUT", "20"))
-# Rhubarb mouth shapes -> TalkingHead visemes. X (rest) is skipped.
-RHUBARB_TO_VISEME = {"A": "PP", "B": "kk", "C": "I", "D": "aa", "E": "O", "F": "U", "G": "FF", "H": "TH"}
-_rhubarb_slots = asyncio.Semaphore(2)
-_viseme_locks: dict[str, asyncio.Lock] = {}
-
-
-class TTSRequest(BaseModel):
-    text: str = Field(min_length=1)
-    lang: str
-    category: str = "generic"
-    cache_key: str | None = None
-    # The text spoken just before / after this clip (same reply): ElevenLabs uses it to keep
-    # the intonation continuous across chunks. Ignored by models that don't support it.
-    previous_text: str | None = Field(default=None, max_length=1000)
-    next_text: str | None = Field(default=None, max_length=1000)
-
-
-def _ensure_cache_index() -> None:
-    if not INDEX_PATH.exists():
-        INDEX_PATH.write_text("{}", encoding="utf-8")
-
-
-def _read_cache_index() -> dict[str, Any]:
-    _ensure_cache_index()
-    try:
-        return json.loads(INDEX_PATH.read_text(encoding="utf-8"))
-    except json.JSONDecodeError:
-        return {}
-
-
-def _write_cache_index(data: dict[str, Any]) -> None:
-    INDEX_PATH.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-
-
-def _build_cache_key(category: str, lang: str, text: str, cache_key: str | None = None, context: str = "") -> str:
-    source = cache_key.strip() if cache_key else text.strip()
-    if context:
-        source = f"{source}|ctx:{context}"
-    if TTS_PROVIDER == "elevenlabs":
-        # A new voice, model or format must not reuse clips made with the old one.
-        voice = ELEVENLABS_VOICE_IDS.get(lang, "")
-        source = (f"elevenlabs|{voice}|{ELEVENLABS_MODEL_IDS.get(lang, '')}|{ELEVENLABS_OUTPUT_FORMAT}"
-                  f"|speed={_speed_for(category)}|{source}")
-    digest = hashlib.sha256(f"{category}|{lang}|{source}".encode("utf-8")).hexdigest()[:20]
-    return digest
-
-
-def _cache_path(category: str, lang: str, text: str, cache_key: str | None = None, context: str = "") -> Path:
-    digest = _build_cache_key(category, lang, text, cache_key, context)
-    directory = CACHE_DIR / category / lang
-    directory.mkdir(parents=True, exist_ok=True)
-    return directory / f"{digest}.{AUDIO_FORMAT}"
-
-
-def _cache_media_type(path: Path) -> str:
-    suffix = path.suffix.lower()
-    if suffix == ".wav":
-        return "audio/wav"
-    if suffix == ".ogg":
-        return "audio/ogg"
-    return "audio/mpeg"
-
-
-def _validate_lang(lang: str) -> None:
-    if lang not in SUPPORTED_LANGS:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Unsupported lang '{lang}'. Supported: {list(SUPPORTED_LANGS)}",
-        )
-
-
-def _validate_category(category: str) -> None:
-    if category not in SUPPORTED_CATEGORIES:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Unsupported category '{category}'. Supported: {list(SUPPORTED_CATEGORIES)}",
-        )
-
-
-def _get_voice_id(lang: str) -> str:
-    _validate_lang(lang)
-    voice_id = LANGUAGE_VOICE_IDS.get(lang, "").strip()
-    if not voice_id:
-        raise HTTPException(
-            status_code=503,
-            detail=f"Speakatoo voice id not configured for '{lang}'.",
-        )
-    return voice_id
-
-
-def _assert_speakatoo_ready() -> None:
-    missing: list[str] = []
-    if not SPEAKATOO_API_KEY:
-        missing.append("SPEAKATOO_API_KEY")
-    if not SPEAKATOO_USERNAME:
-        missing.append("SPEAKATOO_USERNAME")
-    if not SPEAKATOO_PASSWORD:
-        missing.append("SPEAKATOO_PASSWORD")
-
-    if missing:
-        raise HTTPException(
-            status_code=503,
-            detail=f"Speakatoo is not fully configured. Missing: {', '.join(missing)}",
-        )
-
-
-def _safe_title(text: str) -> str:
-    cleaned = "".join(ch if ch.isalnum() or ch in (" ", "_", "-") else " " for ch in text)
-    compact = " ".join(cleaned.split())
-    return (compact[:48] or "JanSaathi").replace(" ", "_")
-
-
-def _preview_text(text: str, limit: int = 120) -> str:
-    compact = " ".join(text.split())
-    if len(compact) <= limit:
-        return compact
-    return f"{compact[:limit]}..."
-
-
-def _extract_audio_bytes(payload: Any) -> bytes | None:
-    candidates: list[str] = []
-
-    def _collect(obj: Any) -> None:
-        if isinstance(obj, dict):
-            for key, value in obj.items():
-                lowered = key.lower()
-                if isinstance(value, str) and any(token in lowered for token in ("base64", "audio_content", "audio")):
-                    candidates.append(value)
-                else:
-                    _collect(value)
-        elif isinstance(obj, list):
-            for item in obj:
-                _collect(item)
-
-    _collect(payload)
-    for value in candidates:
-        try:
-            return base64.b64decode(value, validate=True)
-        except Exception:
-            continue
-    return None
-
-
-def _extract_audio_url(payload: Any) -> str | None:
-    keys = {
-        "url",
-        "uri",
-        "tts_uri",
-        "audio_url",
-        "audio_file",
-        "file_url",
-        "download_url",
-        "path",
-        "audio_path",
-        "file_path",
-        "voice_url",
-    }
-
-    def _search(obj: Any) -> str | None:
-        if isinstance(obj, dict):
-            for key, value in obj.items():
-                if isinstance(value, str) and key.lower() in keys and value.strip():
-                    return value
-                found = _search(value)
-                if found:
-                    return found
-        elif isinstance(obj, list):
-            for item in obj:
-                found = _search(item)
-                if found:
-                    return found
-        return None
-
-    return _search(payload)
-
-
-async def _download_audio(url: str) -> bytes:
-    target = url if url.startswith("http") else urljoin(SPEAKATOO_BASE_URL, url)
-    async with httpx.AsyncClient(timeout=90.0, follow_redirects=True) as client:
-        response = await client.get(target)
-    if not response.is_success:
-        raise RuntimeError(f"Could not download Speakatoo audio: {response.status_code}")
-    return response.content
-
-
-def _missing_config() -> list[str]:
-    """Settings the active TTS provider still needs (empty when ready)."""
-    if TTS_PROVIDER == "elevenlabs":
-        missing = [] if ELEVENLABS_API_KEY else ["ELEVENLABS_API_KEY"]
-        no_voice = [lang for lang, voice in ELEVENLABS_VOICE_IDS.items() if not voice]
-        if no_voice:
-            missing.append("ELEVENLABS_VOICE_ID" if len(no_voice) == 4
-                           else f"ELEVENLABS_VOICE_ID_* for {', '.join(no_voice)}")
-        return missing
-    missing = [name for name, value in (
-        ("SPEAKATOO_API_KEY", SPEAKATOO_API_KEY),
-        ("SPEAKATOO_USERNAME", SPEAKATOO_USERNAME),
-        ("SPEAKATOO_PASSWORD", SPEAKATOO_PASSWORD),
-    ) if not value]
-    no_voice = [lang for lang, voice_id in LANGUAGE_VOICE_IDS.items() if not voice_id]
-    if no_voice:
-        missing.append(f"voice ids for {', '.join(no_voice)}")
-    return missing
+def _speed_for(category: str) -> float:
+    return ELEVENLABS_PRESET_SPEED if category in PRESET_CATEGORIES else ELEVENLABS_VOICE_SETTINGS["speed"]
 
 
 def _supports_context(model_id: str) -> bool:
+    """eleven_v3 ignores voice settings and previous_text/next_text; the other models use them."""
     return not model_id.startswith("eleven_v3")
 
 
-def _context_key(lang: str, previous_text: str | None, next_text: str | None) -> str:
-    """Part of the cache key for chunk context, only when the language's model uses it."""
-    if TTS_PROVIDER != "elevenlabs" or not _supports_context(ELEVENLABS_MODEL_IDS.get(lang, "")):
-        return ""
-    if not (previous_text or next_text):
-        return ""
-    return hashlib.sha256(f"{previous_text or ''}|{next_text or ''}".encode("utf-8")).hexdigest()[:12]
+def _missing_config() -> list[str]:
+    """Settings still needed before ElevenLabs can speak (empty list when ready)."""
+    missing = [] if ELEVENLABS_API_KEY else ["ELEVENLABS_API_KEY"]
+    no_voice = [lang for lang, voice in ELEVENLABS_VOICE_IDS.items() if not voice]
+    if no_voice:
+        missing.append("ELEVENLABS_VOICE_ID" if len(no_voice) == len(SUPPORTED_LANGS)
+                       else f"ELEVENLABS_VOICE_ID_* for {', '.join(no_voice)}")
+    return missing
 
 
-async def _request_elevenlabs_audio(text: str, lang: str, previous_text: str | None = None, next_text: str | None = None,
-                                   speed: float | None = None) -> bytes:
-    _validate_lang(lang)
+async def _request_elevenlabs_audio(text: str, lang: str, previous_text: str | None = None,
+                                    next_text: str | None = None, speed: float | None = None) -> tuple[bytes, dict | None]:
+    """Audio plus ElevenLabs' character timings (None if the model doesn't return them)."""
     if not ELEVENLABS_API_KEY:
         raise HTTPException(status_code=503, detail="ElevenLabs is not configured. Missing: ELEVENLABS_API_KEY")
     voice_id = ELEVENLABS_VOICE_IDS.get(lang, "")
@@ -367,15 +127,26 @@ async def _request_elevenlabs_audio(text: str, lang: str, previous_text: str | N
             payload["previous_text"] = previous_text
         if next_text:
             payload["next_text"] = next_text
+
+    url = f"{ELEVENLABS_BASE_URL}/v1/text-to-speech/{voice_id}"
+    params = {"output_format": ELEVENLABS_OUTPUT_FORMAT}
     async with httpx.AsyncClient(timeout=60.0) as client:
-        response = await client.post(
-            f"{ELEVENLABS_BASE_URL}/v1/text-to-speech/{voice_id}",
-            params={"output_format": ELEVENLABS_OUTPUT_FORMAT},
-            json=payload,
-            headers={"xi-api-key": ELEVENLABS_API_KEY, "Accept": "audio/*"},
-        )
-    if response.is_success and response.content:
-        return response.content
+        # Same audio and price, plus when each character is spoken: that drives the lip-sync.
+        response = await client.post(f"{url}/with-timestamps", params=params, json=payload,
+                                     headers={"xi-api-key": ELEVENLABS_API_KEY})
+        if response.is_success:
+            try:
+                data = response.json()
+                return base64.b64decode(data["audio_base64"]), data.get("alignment")
+            except (ValueError, KeyError, TypeError) as exc:
+                print(f"[TTS] Timestamped response unreadable ({exc}); requesting plain audio.")
+        if response.is_success or response.status_code in (400, 404, 422):
+            # Timestamps unsupported for this model: plain audio, lip-sync from the audio instead.
+            response = await client.post(url, params=params, json=payload,
+                                         headers={"xi-api-key": ELEVENLABS_API_KEY, "Accept": "audio/*"})
+            if response.is_success and response.content:
+                return response.content, None
+
     try:
         detail = response.json().get("detail")
         if isinstance(detail, dict):
@@ -385,108 +156,96 @@ async def _request_elevenlabs_audio(text: str, lang: str, previous_text: str | N
     raise RuntimeError(f"ElevenLabs error {response.status_code}: {str(detail)[:300]}")
 
 
-async def _request_audio(text: str, lang: str, previous_text: str | None = None, next_text: str | None = None,
-                         speed: float | None = None) -> bytes:
-    if TTS_PROVIDER == "elevenlabs":
-        return await _request_elevenlabs_audio(text, lang, previous_text, next_text, speed)
-    return await _request_speakatoo_audio(text, lang)
+async def _request_audio(text: str, lang: str, previous_text: str | None = None,
+                         next_text: str | None = None, speed: float | None = None) -> tuple[bytes, dict | None]:
+    """ElevenLabs audio, or an error after TTS_TIMEOUT seconds (the browser voice then takes over)."""
+    return await asyncio.wait_for(
+        _request_elevenlabs_audio(text, lang, previous_text, next_text, speed), TTS_TIMEOUT
+    )
 
 
-async def _request_speakatoo_audio(text: str, lang: str) -> bytes:
-    _assert_speakatoo_ready()
-    voice_id = _get_voice_id(lang)
+# Cache layout: data/tts_cache/<category>/<lang>/<hash>.<mp3|wav>, indexed in index.json.
 
-    headers = {
-        "Content-Type": "application/json",
-        "X-API-KEY": SPEAKATOO_API_KEY,
-    }
-    payload = {
-        "username": SPEAKATOO_USERNAME,
-        "password": SPEAKATOO_PASSWORD,
-        "tts_title": _safe_title(text),
-        "ssml_mode": "0",
-        "tts_engine": SPEAKATOO_ENGINE,
-        "tts_format": SPEAKATOO_FORMAT,
-        "tts_text": text,
-        "tts_resource_ids": voice_id,
-        "synthesize_type": SPEAKATOO_SYNTHESIZE_TYPE,
-    }
+CACHE_DIR = Path(os.getenv("DATA_DIR", Path(__file__).resolve().parents[2] / "data")) / "tts_cache"
+CACHE_DIR.mkdir(parents=True, exist_ok=True)
+INDEX_PATH = CACHE_DIR / "index.json"
+_cache_locks: dict[str, asyncio.Lock] = {}  # one per clip, so different clips generate in parallel
 
-    # print(
-    #     "[TTS] Speakatoo request:",
-    #     {
-    #         "lang": lang,
-    #         "voice_id": voice_id,
-    #         "engine": SPEAKATOO_ENGINE,
-    #         "format": SPEAKATOO_FORMAT,
-    #         "synthesize_type": SPEAKATOO_SYNTHESIZE_TYPE,
-    #         "title": payload["tts_title"],
-    #         "text_preview": _preview_text(text),
-    #         "text_length": len(text),
-    #     },
-    # )
 
-    async with httpx.AsyncClient(timeout=120.0, follow_redirects=True) as client:
-        response = await client.post(SPEAKATOO_API_URL, json=payload, headers=headers)
-
-    content_type = response.headers.get("content-type", "").lower()
-    if response.is_success and content_type.startswith("audio/"):
-        return response.content
-
+def _read_cache_index() -> dict[str, Any]:
     try:
-        data = response.json()
-    except Exception:
-        print(f"[TTS] Speakatoo raw response text: {response.text[:1000]}")
-        raise RuntimeError(f"Speakatoo error {response.status_code}: {response.text[:300]}")
-
-    print(f"[TTS] Speakatoo response meta: status={response.status_code} content_type={content_type}")
-    print(f"[TTS] Speakatoo response payload: {json.dumps(data, ensure_ascii=False)[:1500]}")
-    if response.status_code >= 400:
-        message = data.get("message") if isinstance(data, dict) else None
-        raise RuntimeError(message or f"Speakatoo error {response.status_code}")
-
-    print(f"[TTS] Speakatoo JSON response: {json.dumps(data, ensure_ascii=False)[:1500]}")
-
-    if response.status_code >= 400:
-        message = data.get("message") if isinstance(data, dict) else None
-        raise RuntimeError(message or f"Speakatoo error {response.status_code}")
-
-    if isinstance(data, dict) and (data.get("status") is False or data.get("result") is False):
-        raise RuntimeError(data.get("message") or "Speakatoo synthesis failed.")
-
-    audio_bytes = _extract_audio_bytes(data)
-    if audio_bytes:
-        return audio_bytes
-
-    audio_url = _extract_audio_url(data)
-    if audio_url:
-        return await _download_audio(audio_url)
-
-    raise RuntimeError("Speakatoo response did not include playable audio content.")
+        return json.loads(INDEX_PATH.read_text(encoding="utf-8"))
+    except (FileNotFoundError, json.JSONDecodeError):
+        return {}
 
 
-async def _cache_audio(
-    *,
-    category: str,
-    lang: str,
-    text: str,
-    cache_key: str | None = None,
-    previous_text: str | None = None,
-    next_text: str | None = None,
-) -> Path:
+def _write_cache_index(data: dict[str, Any]) -> None:
+    INDEX_PATH.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _context_key(lang: str, previous_text: str | None, next_text: str | None) -> str:
+    """The neighbouring text changes how a chunk sounds, so it's part of the cache key
+    (only for models that use it)."""
+    if not _supports_context(ELEVENLABS_MODEL_IDS.get(lang, "")) or not (previous_text or next_text):
+        return ""
+    return hashlib.sha256(f"{previous_text or ''}|{next_text or ''}".encode("utf-8")).hexdigest()[:12]
+
+
+def _cache_path(category: str, lang: str, text: str, cache_key: str | None = None, context: str = "") -> Path:
+    source = cache_key.strip() if cache_key else text.strip()
+    if context:
+        source = f"{source}|ctx:{context}"
+    # A new voice, model, format or speed must not reuse clips made with the old one.
+    source = (f"elevenlabs|{ELEVENLABS_VOICE_IDS.get(lang, '')}|{ELEVENLABS_MODEL_IDS.get(lang, '')}"
+              f"|{ELEVENLABS_OUTPUT_FORMAT}|speed={_speed_for(category)}|{source}")
+    digest = hashlib.sha256(f"{category}|{lang}|{source}".encode("utf-8")).hexdigest()[:20]
+    directory = CACHE_DIR / category / lang
+    directory.mkdir(parents=True, exist_ok=True)
+    return directory / f"{digest}.{AUDIO_FORMAT}"
+
+
+def _alignment_path(audio_path: Path) -> Path:
+    return audio_path.with_name(f"{audio_path.stem}.alignment.json")
+
+
+def _cache_media_type(path: Path) -> str:
+    return {".wav": "audio/wav", ".ogg": "audio/ogg"}.get(path.suffix.lower(), "audio/mpeg")
+
+
+def _validate_lang(lang: str) -> None:
+    if lang not in SUPPORTED_LANGS:
+        raise HTTPException(status_code=400, detail=f"Unsupported lang '{lang}'. Supported: {list(SUPPORTED_LANGS)}")
+
+
+def _validate_category(category: str) -> None:
+    if category not in SUPPORTED_CATEGORIES:
+        raise HTTPException(status_code=400,
+                            detail=f"Unsupported category '{category}'. Supported: {list(SUPPORTED_CATEGORIES)}")
+
+
+async def _cache_audio(*, category: str, lang: str, text: str, cache_key: str | None = None,
+                       previous_text: str | None = None, next_text: str | None = None) -> Path:
+    """Path to the clip on disk, generating it with ElevenLabs first if it isn't cached yet."""
     _validate_lang(lang)
     _validate_category(category)
     path = _cache_path(category, lang, text, cache_key, _context_key(lang, previous_text, next_text))
-    if path.exists():
+    def done() -> bool:
+        # A clip cached before timings were stored is made again once, so it gets text-timed lip-sync.
+        aligned = _alignment_path(path)
+        return path.exists() and (aligned.exists() or aligned.with_suffix(".none").exists())
+
+    if done():
         return path
 
-    lock = _cache_locks.setdefault(str(path), asyncio.Lock())
-    async with lock:
-        if path.exists():
+    async with _cache_locks.setdefault(str(path), asyncio.Lock()):
+        if done():  # another request made it while we waited
             return path
-
-        audio_bytes = await _request_audio(text, lang, previous_text, next_text, _speed_for(category))
-        path.write_bytes(audio_bytes)
+        audio, alignment = await _request_audio(text, lang, previous_text, next_text, _speed_for(category))
+        path.write_bytes(audio)
+        if alignment:
+            _alignment_path(path).write_text(json.dumps(alignment, ensure_ascii=False), encoding="utf-8")
+        else:
+            _alignment_path(path).with_suffix(".none").touch()  # don't ask again for this clip
 
         index = _read_cache_index()
         index[str(path.relative_to(CACHE_DIR))] = {
@@ -496,11 +255,20 @@ async def _cache_audio(
             "text": text,
             "created_at": datetime.now(timezone.utc).isoformat(),
             "format": AUDIO_FORMAT,
-            "provider": TTS_PROVIDER,
+            "provider": "elevenlabs",
         }
         _write_cache_index(index)
-
     return path
+
+
+RHUBARB_PATH = os.getenv("RHUBARB_PATH") or shutil.which("rhubarb") or "/opt/rhubarb/rhubarb"
+MPG123_PATH = os.getenv("MPG123_PATH") or shutil.which("mpg123")  # small MP3 -> WAV decoder
+FFMPEG_PATH = os.getenv("FFMPEG_PATH") or shutil.which("ffmpeg")  # only for other formats
+RHUBARB_TIMEOUT = float(os.getenv("RHUBARB_TIMEOUT", "20"))
+# Rhubarb mouth shapes -> avatar visemes. X (mouth at rest) is skipped.
+RHUBARB_TO_VISEME = {"A": "PP", "B": "kk", "C": "I", "D": "aa", "E": "O", "F": "U", "G": "FF", "H": "TH"}
+_rhubarb_slots = asyncio.Semaphore(2)  # at most 2 Rhubarb processes at once
+_viseme_locks: dict[str, asyncio.Lock] = {}
 
 
 def rhubarb_available() -> bool:
@@ -508,9 +276,7 @@ def rhubarb_available() -> bool:
 
 
 async def _run(args: list[str], timeout: float) -> bytes:
-    proc = await asyncio.create_subprocess_exec(
-        *args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
-    )
+    proc = await asyncio.create_subprocess_exec(*args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
     try:
         stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout)
     except asyncio.TimeoutError:
@@ -526,15 +292,11 @@ def _cues_to_track(cues: list[dict[str, Any]]) -> dict[str, list]:
     track: dict[str, list] = {"visemes": [], "vtimes": [], "vdurations": []}
     for cue in cues:
         viseme = RHUBARB_TO_VISEME.get(str(cue.get("value")))
-        if not viseme:
-            continue
-        start = round(float(cue["start"]) * 1000)
-        end = round(float(cue["end"]) * 1000)
-        if end <= start:
-            continue
-        track["visemes"].append(viseme)
-        track["vtimes"].append(start)
-        track["vdurations"].append(end - start)
+        start, end = round(float(cue["start"]) * 1000), round(float(cue["end"]) * 1000)
+        if viseme and end > start:
+            track["visemes"].append(viseme)
+            track["vtimes"].append(start)
+            track["vdurations"].append(end - start)
     return track
 
 
@@ -543,23 +305,22 @@ def _visemes_path(audio_path: Path) -> Path:
 
 
 async def _compute_visemes(audio_path: Path) -> dict[str, list]:
-    """Runs ffmpeg + Rhubarb on a cached TTS file; the result is cached next to the audio."""
+    """Run Rhubarb on a cached clip; the result is cached next to the audio."""
     out_path = _visemes_path(audio_path)
     if out_path.exists():
         return json.loads(out_path.read_text(encoding="utf-8"))
     if not rhubarb_available():
         raise HTTPException(status_code=503, detail="Rhubarb Lip Sync is not installed.")
 
-    lock = _viseme_locks.setdefault(str(audio_path), asyncio.Lock())
-    async with lock:
+    async with _viseme_locks.setdefault(str(audio_path), asyncio.Lock()):
         if out_path.exists():
             return json.loads(out_path.read_text(encoding="utf-8"))
         async with _rhubarb_slots:
             with tempfile.TemporaryDirectory() as tmp:
-                source = audio_path
-                suffix = audio_path.suffix.lower()
+                # Rhubarb reads WAV/OGG only, so MP3 is converted first.
+                source, suffix = audio_path, audio_path.suffix.lower()
                 if suffix in (".wav", ".ogg"):
-                    pass  # Rhubarb reads these directly
+                    pass
                 elif suffix == ".mp3" and MPG123_PATH:
                     source = Path(tmp) / "speech.wav"
                     await _run([MPG123_PATH, "-q", "-m", "-w", str(source), str(audio_path)], RHUBARB_TIMEOUT)
@@ -577,6 +338,12 @@ async def _compute_visemes(audio_path: Path) -> dict[str, list]:
 
 
 async def _visemes_response(audio_path: Path) -> dict[str, list]:
+    """Mouth shapes timed from the text when ElevenLabs gave timings; otherwise Rhubarb on the audio."""
+    aligned = _alignment_path(audio_path)
+    if aligned.exists():
+        track = track_from_alignment(json.loads(aligned.read_text(encoding="utf-8")))
+        if track:
+            return track
     try:
         return await _compute_visemes(audio_path)
     except HTTPException:
@@ -588,74 +355,64 @@ async def _visemes_response(audio_path: Path) -> dict[str, list]:
 
 def _warm_visemes(audio_path: Path) -> None:
     """Start Rhubarb in the background so visemes are often ready before the browser asks."""
-    if rhubarb_available() and not _visemes_path(audio_path).exists():
+    if rhubarb_available() and not _visemes_path(audio_path).exists() and not _alignment_path(audio_path).exists():
         task = asyncio.create_task(_compute_visemes(audio_path))
         task.add_done_callback(lambda t: t.cancelled() or t.exception())
 
 
-def _preset_path(preset_key: str, lang: str) -> Path:
+def _preset_text(preset_key: str, lang: str) -> str:
     texts = PRESET_TEXTS.get(preset_key)
     if not texts:
         raise HTTPException(status_code=404, detail=f"Unknown preset '{preset_key}'.")
     if lang not in texts:
         raise HTTPException(status_code=400, detail=f"Preset '{preset_key}' is not available for '{lang}'.")
-    return _cache_path(preset_key, lang, texts[lang], f"{preset_key}:{lang}")
+    return texts[lang]
 
 
-async def _serve_preset(preset_key: str, lang: str) -> FileResponse:
-    texts = PRESET_TEXTS.get(preset_key)
-    if not texts:
-        raise HTTPException(status_code=404, detail=f"Unknown preset '{preset_key}'.")
-    if lang not in texts:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Preset '{preset_key}' is not available for '{lang}'.",
-        )
-
-    path = await _cache_audio(
-        category=preset_key,
-        lang=lang,
-        text=texts[lang],
-        cache_key=f"{preset_key}:{lang}",
-    )
-    return FileResponse(str(path), media_type=_cache_media_type(path))
+async def _preset_audio(preset_key: str, lang: str) -> Path:
+    return await _cache_audio(category=preset_key, lang=lang, text=_preset_text(preset_key, lang),
+                              cache_key=f"{preset_key}:{lang}")
 
 
 async def preload_model() -> None:
-    """
-    Keep the original startup hook name so the rest of the backend can stay unchanged.
-    Pre-generates only the fixed preset clips if the TTS provider is configured.
-    """
+    """Startup hook (called from main.py): make the preset clips and their lip-sync data."""
     missing = _missing_config()
     if missing:
-        print(f"[TTS] {TTS_PROVIDER} preset preload skipped. Missing: {', '.join(missing)}")
+        print(f"[TTS] Preset preload skipped. Missing: {', '.join(missing)}")
         return
 
-    print(f"[TTS] Preloading {TTS_PROVIDER} preset audio clips...")
+    print("[TTS] Preloading ElevenLabs preset audio clips...")
     for preset_key, langs in PRESET_TEXTS.items():
-        for lang, text in langs.items():
+        for lang in langs:
             try:
-                path = await _cache_audio(
-                    category=preset_key,
-                    lang=lang,
-                    text=text,
-                    cache_key=f"{preset_key}:{lang}",
-                )
+                path = await _preset_audio(preset_key, lang)
                 if rhubarb_available():
                     await _compute_visemes(path)
             except Exception as exc:
                 print(f"[TTS] Could not preload {preset_key}/{lang}: {exc}")
-    print(f"[TTS] {TTS_PROVIDER} presets ready (lip-sync visemes: {'yes' if rhubarb_available() else 'no Rhubarb'}).")
+    print(f"[TTS] Presets ready (lip-sync visemes: {'yes' if rhubarb_available() else 'no Rhubarb'}).")
+
+
+class TTSRequest(BaseModel):
+    text: str = Field(min_length=1)
+    lang: str
+    category: str = "generic"
+    cache_key: str | None = None
+    # The text spoken just before / after this clip (same reply): keeps intonation continuous
+    # across chunks. Ignored by models that don't support it.
+    previous_text: str | None = Field(default=None, max_length=1000)
+    next_text: str | None = Field(default=None, max_length=1000)
 
 
 @router.get("/tts/preset/{preset_key}/{lang}")
 async def preset_audio(preset_key: str, lang: str):
-    return await _serve_preset(preset_key, lang)
+    path = await _preset_audio(preset_key, lang)
+    return FileResponse(str(path), media_type=_cache_media_type(path))
 
 
 @router.get("/tts/preset/{preset_key}/{lang}/visemes")
 async def preset_visemes(preset_key: str, lang: str):
-    path = _preset_path(preset_key, lang)
+    path = _cache_path(preset_key, lang, _preset_text(preset_key, lang), f"{preset_key}:{lang}")
     if not path.exists():
         raise HTTPException(status_code=404, detail="Audio not generated yet.")
     return await _visemes_response(path)
@@ -663,7 +420,7 @@ async def preset_visemes(preset_key: str, lang: str):
 
 @router.get("/tts/welcome/{lang}")
 async def welcome_audio(lang: str):
-    return await _serve_preset("welcome", lang)
+    return await preset_audio("welcome", lang)
 
 
 @router.post("/tts")
@@ -671,24 +428,14 @@ async def synthesize(req: TTSRequest):
     text = req.text.strip()
     if not text:
         raise HTTPException(status_code=400, detail="Text is required.")
-
-    _validate_lang(req.lang)
     category = req.category.strip() or "generic"
-    _validate_category(category)
-
     try:
-        path = await _cache_audio(
-            category=category,
-            lang=req.lang,
-            text=text,
-            cache_key=req.cache_key,
-            previous_text=req.previous_text,
-            next_text=req.next_text,
-        )
+        path = await _cache_audio(category=category, lang=req.lang, text=text, cache_key=req.cache_key,
+                                  previous_text=req.previous_text, next_text=req.next_text)
     except HTTPException:
         raise
     except Exception as exc:
-        print(f"[TTS] {TTS_PROVIDER} synthesis error: {exc}")
+        print(f"[TTS] ElevenLabs synthesis error: {str(exc) or type(exc).__name__}")
         raise HTTPException(status_code=503, detail=f"TTS unavailable: {str(exc)[:300]}")
 
     _warm_visemes(path)
@@ -698,11 +445,11 @@ async def synthesize(req: TTSRequest):
 @router.post("/tts/visemes")
 async def synthesize_visemes(req: TTSRequest):
     """Rhubarb mouth cues for audio already made by POST /api/tts (same request body)."""
-    text = req.text.strip()
     _validate_lang(req.lang)
     category = req.category.strip() or "generic"
     _validate_category(category)
-    path = _cache_path(category, req.lang, text, req.cache_key, _context_key(req.lang, req.previous_text, req.next_text))
+    path = _cache_path(category, req.lang, req.text.strip(), req.cache_key,
+                       _context_key(req.lang, req.previous_text, req.next_text))
     if not path.exists():
         raise HTTPException(status_code=404, detail="Audio not generated yet.")
     return await _visemes_response(path)

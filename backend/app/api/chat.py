@@ -26,8 +26,7 @@ async def chat(request: ChatRequest):
     history.append({"role": "ai", "text": reply})
     save_chat_history(history)
 
-    # `reply` is the whole answer, as before; `segments` lets the avatar speak it part by
-    # part, each with a mood (neutral, happy or sad).
+    # `segments` lets the avatar speak the reply part by part, each with its own mood.
     return {"reply": reply, "segments": segments, "language": request.language}
 
 

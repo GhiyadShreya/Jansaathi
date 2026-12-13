@@ -1,14 +1,3 @@
-/**
- * Avatar.tsx  (GLB avatar version)
- *
- * WHAT CHANGED vs original:
- *  - Added `language` prop so GLBAvatar picks the correct Azure Neural voice
- *    (hi-IN-SwaraNeural, gu-IN-DhwaniNeural, pa-IN-OjasNeural, en-IN-NeerjaNeural)
- *  - Azure credentials (VITE_AZURE_TTS_KEY / VITE_AZURE_TTS_REGION) are read
- *    from import.meta.env and forwarded to GLBAvatar — no prop drilling from App.tsx.
- *  - All other props, glow, pulse ring, and mood badge are UNCHANGED.
- */
-
 import React, { useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { GLBAvatar, GLBAvatarHandle } from './GLBAvatar';
@@ -27,7 +16,6 @@ export const Avatar: React.FC<AvatarProps> = ({
   size = 'lg',
   language = 'hi',
 }) => {
-  // Size mapping: match the original SVG avatar's visual footprint
   const containerSize =
     size === 'sm' ? { width: 80,  height: 80  } :
     size === 'md' ? { width: 160, height: 160 } :
@@ -44,14 +32,11 @@ export const Avatar: React.FC<AvatarProps> = ({
     () => boxRef.current,
   ), []);
 
-  // GLBAvatar mood passthrough
   const glbMood =
     mood === 'thinking'  ? 'thinking'  :
     mood === 'listening' ? 'listening' :
     mood === 'happy'     ? 'happy'     :
     'neutral';
-
-
 
   return (
     <div
@@ -59,7 +44,6 @@ export const Avatar: React.FC<AvatarProps> = ({
       className="relative mx-auto"
       style={{ width: containerSize.width, height: containerSize.height }}
     >
-      {/* Ambient glow — mirrors original */}
       <div
         className="absolute inset-0 rounded-full blur-2xl opacity-60 transition-all duration-700 pointer-events-none"
         style={{
@@ -70,7 +54,6 @@ export const Avatar: React.FC<AvatarProps> = ({
         }}
       />
 
-      {/* GLB Avatar — Azure TTS + language-aware voice */}
       <GLBAvatar
         ref={avatarRef}
         mood={glbMood}
@@ -81,7 +64,6 @@ export const Avatar: React.FC<AvatarProps> = ({
       
       />
 
-      {/* Speaking pulse ring — UNCHANGED from original */}
       <AnimatePresence>
         {isSpeaking && (
           <motion.div
@@ -94,7 +76,6 @@ export const Avatar: React.FC<AvatarProps> = ({
         )}
       </AnimatePresence>
 
-      {/* Mood badge — UNCHANGED from original */}
       <AnimatePresence>
         {(mood === 'thinking' || mood === 'listening') && (
           <motion.div

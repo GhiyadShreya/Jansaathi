@@ -8,17 +8,13 @@ interface DocumentChecklistProps {
   language: Language;
 }
 
-/**
- * Identifies which required documents are missing from the user's documents.
- * A user document is considered a match if its name (case-insensitive) contains
- * the core name of the required document (e.g., "Aadhaar" matches "Aadhaar Card").
- */
+/** Required documents with no user document containing their first word (e.g. "Aadhaar"). */
 function findMissingDocs(requiredDocs: string[], userDocs: string[]): string[] {
   const missing: string[] = [];
   const userDocNames = userDocs.map(d => d.toLowerCase());
 
   for (const reqDoc of requiredDocs) {
-    const coreName = reqDoc.split(' ')[0].toLowerCase(); // e.g., "aadhaar" from "Aadhaar Card"
+    const coreName = reqDoc.split(' ')[0].toLowerCase();
     const isFound = userDocNames.some(userDoc => userDoc.includes(coreName));
     if (!isFound) {
       missing.push(reqDoc);

@@ -8,6 +8,10 @@ export interface UserProfile {
   documents: string[];
   gender?: string;
   phone?: string;
+  /** Document types that passed the check in the Verify tab. */
+  verified_docs?: string[];
+  /** Scheme codes the user already receives (left out of the money totals). */
+  claimed?: string[];
 }
 
 export interface Scheme {
@@ -18,6 +22,8 @@ export interface Scheme {
   benefits: string;
   category: string;
   required_documents: string[];
+  code?: string | null;
+  doc_types?: string[];
 }
 
 export interface Notification {

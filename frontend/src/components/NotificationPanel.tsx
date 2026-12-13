@@ -45,7 +45,6 @@ export const NotificationPanel: React.FC<NotificationPanelProps> = ({
       className="absolute right-0 top-full mt-2 w-80 rounded-3xl shadow-2xl overflow-hidden z-50"
       style={{ background: 'white', border: '1px solid #F3F4F6' }}
     >
-      {/* Header */}
       <div className="flex items-center justify-between px-5 py-4 border-b border-gray-50"
         style={{ background: 'linear-gradient(135deg, #FFF7ED, #FFFBEB)' }}>
         <div className="flex items-center gap-2">
@@ -64,7 +63,6 @@ export const NotificationPanel: React.FC<NotificationPanelProps> = ({
         </button>
       </div>
 
-      {/* Notification list */}
       <div className="max-h-96 overflow-y-auto">
         <AnimatePresence>
           {notifications.map((n, i) => {
@@ -79,13 +77,11 @@ export const NotificationPanel: React.FC<NotificationPanelProps> = ({
                 className={`flex gap-3 p-4 border-b border-gray-50 cursor-pointer transition-all hover:bg-gray-50 ${!n.read ? 'bg-orange-50/30' : ''}`}
                 onClick={() => onMarkRead(n.id)}
               >
-                {/* Icon */}
                 <div className="w-10 h-10 rounded-2xl flex items-center justify-center shrink-0 text-lg"
                   style={{ background: cfg.bg }}>
                   {cfg.icon}
                 </div>
 
-                {/* Content */}
                 <div className="flex-1 min-w-0">
                   <div className="flex items-start justify-between gap-2">
                     <p className={`text-sm font-bold leading-tight ${n.read ? 'text-gray-500' : 'text-gray-900'}`}>
@@ -114,7 +110,6 @@ export const NotificationPanel: React.FC<NotificationPanelProps> = ({
         )}
       </div>
 
-      {/* Footer */}
       {unread > 0 && (
         <div className="p-3 border-t border-gray-50">
           <button

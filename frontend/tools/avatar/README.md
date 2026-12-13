@@ -6,16 +6,21 @@ only to rebuild them; the app just loads the two files.
 Setup (any scratch folder): `npm i @gltf-transform/core@4 @gltf-transform/extensions@4 @gltf-transform/functions@4 meshoptimizer`
 and `pip install pillow numpy`.
 
-## Outfit (kurti, churidar, juttis)
+## Outfit (saree)
 
-1. Start from `avatar.glb`, optimised to 1024 px WebP textures:
-   `npx @gltf-transform/cli optimize public/avatar.glb avatar.min.glb --compress meshopt --texture-compress webp`
-2. Extract the outfit textures `outfit-newbalance-02-v2-f-{top,bottom,footwear}-D` as
-   `top.webp`, `bottom.webp`, `footwear.webp` into a folder `tex/`.
-3. `python kurti.py tex tex/new`: repaints them, keeping the fabric shading.
-4. `node bake.mjs avatar.min.glb tex/new public/avatar-saathi.glb`: swaps them in.
+1. Extract the original outfit textures `outfit-newbalance-02-v2-f-{top,bottom,footwear}-D` from
+   `source/avatar.glb` as `top.webp`, `bottom.webp`, `footwear.webp` into a folder `tex/`.
+   (Start from the originals: their shading is what `uniform.py` keeps.)
+2. `python uniform.py tex tex/new`: crimson blouse with a gold neckline trim; from the waist down
+   the top carries the saree's print, so the drape appears to wrap the hips. Dark shoes.
+3. `node bake.mjs public/avatar-saathi.glb tex/new public/avatar-saathi.glb`: swaps them in. It also
+   works on a freshly optimised source, whose textures still have their original names:
+   `npx @gltf-transform/cli optimize source/avatar.glb avatar.min.glb --compress meshopt --texture-compress webp`.
 
-The bindi and dupatta are added in code (`addIndianStyling` in `src/components/AvatarCanvas.tsx`).
+The rest of the saree is built in code (`addUniform` in `src/components/AvatarCanvas.tsx`): the
+skirt (fitted to the legs, pleated at the front, gold border at the hem; the trousers are hidden
+under it) and the pallu (right hip, across the chest, over the left shoulder). The print and
+colours (`SAREE`) are drawn there too; keep them in step with `uniform.py` if you change them.
 
 ## Animations
 

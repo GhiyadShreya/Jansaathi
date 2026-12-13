@@ -9,6 +9,7 @@ import { PlayStopButton } from '../ui/PlayStopButton';
 import { QUICK_PROMPTS } from '../../constants/quickPrompts';
 import { useChat } from '../../hooks/useChat';
 import { tr } from '../../utils/i18n';
+import { Highlight } from '../ui/Highlight';
 
 interface ChatTabProps {
   language: Language;
@@ -18,8 +19,8 @@ interface ChatTabProps {
 
 const AI_DISCLAIMER: Record<Language, string> = {
   en: 'Saathi is an AI and can make mistakes about scheme names, amounts or eligibility. Always confirm on the official website before applying:',
-  hi: 'साथी एक AI है और योजनाओं के नाम, राशि या पात्रता में गलती कर सकता है। आवेदन से पहले आधिकारिक वेबसाइट पर ज़रूर जाँच लें:',
-  pa: 'ਸਾਥੀ ਇੱਕ AI ਹੈ ਅਤੇ ਯੋਜਨਾਵਾਂ ਦੇ ਨਾਮ, ਰਕਮ ਜਾਂ ਯੋਗਤਾ ਵਿੱਚ ਗਲਤੀ ਕਰ ਸਕਦਾ ਹੈ। ਅਰਜ਼ੀ ਦੇਣ ਤੋਂ ਪਹਿਲਾਂ ਸਰਕਾਰੀ ਵੈੱਬਸਾਈਟ ’ਤੇ ਜ਼ਰੂਰ ਜਾਂਚ ਕਰੋ:',
+  hi: 'साथी एक AI है और योजनाओं के नाम, राशि या पात्रता में गलती कर सकती है। आवेदन से पहले आधिकारिक वेबसाइट पर ज़रूर जाँच लें:',
+  pa: 'ਸਾਥੀ ਇੱਕ AI ਹੈ ਅਤੇ ਯੋਜਨਾਵਾਂ ਦੇ ਨਾਮ, ਰਕਮ ਜਾਂ ਯੋਗਤਾ ਵਿੱਚ ਗ਼ਲਤੀ ਕਰ ਸਕਦੀ ਹੈ। ਅਰਜ਼ੀ ਦੇਣ ਤੋਂ ਪਹਿਲਾਂ ਸਰਕਾਰੀ ਵੈੱਬਸਾਈਟ ’ਤੇ ਜ਼ਰੂਰ ਜਾਂਚ ਕਰੋ:',
   gu: 'સાથી એક AI છે અને યોજનાઓના નામ, રકમ કે પાત્રતામાં ભૂલ કરી શકે છે. અરજી કરતા પહેલા સત્તાવાર વેબસાઇટ પર જરૂર ખાતરી કરો:',
 };
 
@@ -36,7 +37,6 @@ export const ChatTab: React.FC<ChatTabProps> =({ language, profile, chat }) => (
     className="rounded-3xl overflow-hidden flex flex-col"
     style={{ background: 'white', border: '1px solid #F0EDE8', height: 'calc(100vh - 200px)', minHeight: 500 }}
   >
-    {/* Header */}
     <div
       className="flex items-center justify-between px-6 py-4 border-b"
       style={{ background: 'linear-gradient(135deg, #FFF7ED, #FFFBEB)', borderColor: '#F0EDE8' }}
@@ -78,7 +78,6 @@ export const ChatTab: React.FC<ChatTabProps> =({ language, profile, chat }) => (
       </div>
     </div>
 
-    {/* Messages area */}
     <div className="flex-1 overflow-y-auto p-6 space-y-4">
       {chat.chatHistory.length === 0 && (
         <div className="flex flex-col items-center justify-center h-full text-center gap-5">
@@ -156,9 +155,9 @@ export const ChatTab: React.FC<ChatTabProps> =({ language, profile, chat }) => (
       <div ref={chat.chatEndRef} />
     </div>
 
-    {/* Input area */}
     <div className="p-5 border-t" style={{ borderColor: '#F0EDE8', background: '#FFFAF6' }}>
       <div className="relative max-w-3xl mx-auto">
+        <Highlight id="chat-input" className="rounded-3xl">
         <textarea
           value={chat.inputText}
           onChange={e => chat.setInputText(e.target.value)}
@@ -170,14 +169,17 @@ export const ChatTab: React.FC<ChatTabProps> =({ language, profile, chat }) => (
           onFocus={e => (e.target.style.borderColor = '#FF6B35')}
           onBlur={e => (e.target.style.borderColor = '#F0EDE8')}
         />
+        </Highlight>
         <div className="absolute right-3 top-1/2 -translate-y-1/2 flex items-center gap-2">
+          <Highlight id="chat-mic" scroll={false}>
           <button
             onClick={chat.toggleRecording}
             className="w-10 h-10 rounded-2xl flex items-center justify-center transition-all hover:scale-110"
-            style={{ background: chat.isRecording ? '#FEE2E2' : '#F5F0EB', color: chat.isRecording ? '#DC2626' : '#9CA3AF' }}
+            style={{ background: chat.isRecording ? '#FEE2E2' : '#FFEDD5', color: chat.isRecording ? '#DC2626' : '#EA580C' }}
           >
             <Mic size={18} />
           </button>
+          </Highlight>
           <button
             onClick={() => chat.sendMessage()}
             className="flex items-center gap-2 px-4 py-2 rounded-2xl text-sm font-black transition-all hover:scale-105"

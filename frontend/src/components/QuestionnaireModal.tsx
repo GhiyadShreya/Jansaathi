@@ -1,6 +1,9 @@
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { STATES, Language } from '../types';
+import { GUARD_TEXT, incomeError, optionLabel, questionsFor } from '../utils/ageGuards';
+import { VoiceProfileFill } from './VoiceProfileFill';
+import { useOnline } from '../utils/online';
 
 const LABELS: Record<Language, Record<string, string>> = {
   en: {
@@ -17,7 +20,7 @@ const LABELS: Record<Language, Record<string, string>> = {
     disabilityQuestion: 'Do you identify as a person with a disability?',
     minorityQuestion: 'Do you belong to a minority community?',
     studentQuestion: 'Are you a student?',
-    employmentQuestion: 'What is your current employment status?',
+    employmentQuestion: 'What work do you do?',
     governmentQuestion: 'Are you currently working as a government employee?',
     annualIncomeQuestion: 'What is your annual income?',
     familyIncomeQuestion: "What is your family's annual income?",
@@ -41,7 +44,7 @@ const LABELS: Record<Language, Record<string, string>> = {
     disabilityQuestion: 'क्या आप दिव्यांग (विकलांग) व्यक्ति हैं?',
     minorityQuestion: 'क्या आप अल्पसंख्यक समुदाय से हैं?',
     studentQuestion: 'क्या आप छात्र हैं?',
-    employmentQuestion: 'आपकी वर्तमान रोज़गार स्थिति क्या है?',
+    employmentQuestion: 'आप क्या काम करते हैं?',
     governmentQuestion: 'क्या आप वर्तमान में सरकारी कर्मचारी हैं?',
     annualIncomeQuestion: 'आपकी वार्षिक आय क्या है?',
     familyIncomeQuestion: 'आपके परिवार की वार्षिक आय क्या है?',
@@ -65,7 +68,7 @@ const LABELS: Record<Language, Record<string, string>> = {
     disabilityQuestion: 'ਕੀ ਤੁਸੀਂ ਦਿਵਿਆਂਗ (ਅਪਾਹਜ) ਵਿਅਕਤੀ ਹੋ?',
     minorityQuestion: 'ਕੀ ਤੁਸੀਂ ਘੱਟ ਗਿਣਤੀ ਭਾਈਚਾਰੇ ਨਾਲ ਸਬੰਧਤ ਹੋ?',
     studentQuestion: 'ਕੀ ਤੁਸੀਂ ਵਿਦਿਆਰਥੀ ਹੋ?',
-    employmentQuestion: 'ਤੁਹਾਡੀ ਵਰਤਮਾਨ ਰੋਜ਼ਗਾਰ ਸਥਿਤੀ ਕੀ ਹੈ?',
+    employmentQuestion: 'ਤੁਸੀਂ ਕੀ ਕੰਮ ਕਰਦੇ ਹੋ?',
     governmentQuestion: 'ਕੀ ਤੁਸੀਂ ਇਸ ਸਮੇਂ ਸਰਕਾਰੀ ਕਰਮਚਾਰੀ ਹੋ?',
     annualIncomeQuestion: 'ਤੁਹਾਡੀ ਸਾਲਾਨਾ ਆਮਦਨ ਕੀ ਹੈ?',
     familyIncomeQuestion: 'ਤੁਹਾਡੇ ਪਰਿਵਾਰ ਦੀ ਸਾਲਾਨਾ ਆਮਦਨ ਕੀ ਹੈ?',
@@ -89,7 +92,7 @@ const LABELS: Record<Language, Record<string, string>> = {
     disabilityQuestion: 'શું તમે દિવ્યાંગ (વિકલાંગ) વ્યક્તિ છો?',
     minorityQuestion: 'શું તમે લઘુમતી સમુદાયના છો?',
     studentQuestion: 'શું તમે વિદ્યાર્થી છો?',
-    employmentQuestion: 'તમારી વર્તમાન રોજગાર સ્થિતિ શું છે?',
+    employmentQuestion: 'તમે શું કામ કરો છો?',
     governmentQuestion: 'શું તમે હાલમાં સરકારી કર્મચારી તરીકે કામ કરો છો?',
     annualIncomeQuestion: 'તમારી વાર્ષિક આવક કેટલી છે?',
     familyIncomeQuestion: 'તમારા પરિવારની વાર્ષિક આવક કેટલી છે?',
@@ -111,9 +114,11 @@ interface QuestionnaireModalProps {
 export const QuestionnaireModal: React.FC<QuestionnaireModalProps> = ({ language, onComplete, onClose }) => {
   const [step, setStep] = useState(1);
   const [direction, setDirection] = useState(1);
+  const [voiceMode, setVoiceMode] = useState(false);
+  const online = useOnline();
 
   const [name, setName] = useState('');
-  const [gender, setGender] = useState('Female');
+  const [gender, setGender] = useState('');
   const [age, setAge] = useState<number | ''>('');
   const [maritalStatus, setMaritalStatus] = useState('');
   const [state, setStateVal] = useState('');
@@ -128,23 +133,32 @@ export const QuestionnaireModal: React.FC<QuestionnaireModalProps> = ({ language
   const [familyIncome, setFamilyIncome] = useState('');
 
   const text = LABELS[language] || LABELS.en;
+  const ask = questionsFor(age);
+  const g = (k: keyof typeof GUARD_TEXT) => GUARD_TEXT[k][language];
+  const incomeProblem = incomeError(annualIncome, familyIncome, ask.ownIncome);
+  const stepAfter = (s: number) => (s === 4 && !ask.student ? 6 : s + 1);
+  const stepBefore = (s: number) => (s === 6 && !ask.student ? 4 : s - 1);
+  const step1Blocked = !name.trim() || !gender || !age || (ask.marital && !maritalStatus);
+  const step5Blocked = ask.student && (!isStudent || (ask.employment && isStudent === 'No' &&
+    (!employmentStatus || (employmentStatus === 'Employed' && !isGovtEmployee))));
+  const step6Blocked = !familyIncome || (ask.ownIncome && !annualIncome) || incomeProblem !== null;
 
   const compileData = () => ({
     name: name.trim(),
     gender,
     age: age ? String(age) : '',
-    occupation: employmentStatus,
-    income: annualIncome ? String(annualIncome) : '',
-    maritalStatus,
+    occupation: ask.employment ? employmentStatus : (isStudent === 'Yes' ? 'Student' : ''),
+    income: ask.ownIncome && annualIncome ? String(annualIncome) : '',
+    maritalStatus: ask.marital ? maritalStatus : '',
     state,
     residence,
     category,
     isDisability,
     isMinority,
     isStudent,
-    employmentStatus,
-    isGovtEmployee,
-    annualIncome: annualIncome ? String(annualIncome) : '',
+    employmentStatus: ask.employment ? employmentStatus : '',
+    isGovtEmployee: ask.govtEmployee ? isGovtEmployee : '',
+    annualIncome: ask.ownIncome && annualIncome ? String(annualIncome) : '',
     familyIncome: familyIncome ? String(familyIncome) : '',
   });
 
@@ -153,34 +167,23 @@ export const QuestionnaireModal: React.FC<QuestionnaireModalProps> = ({ language
   };
 
   const handleNext = () => {
-    if (step === 1 && (!name.trim() || !age || (age > 18 && !maritalStatus))) return;
+    if (step === 1 && step1Blocked) return;
     if (step === 2 && (!state || !residence)) return;
     if (step === 3 && !category) return;
     if (step === 4 && (!isDisability || !isMinority)) return;
-    if (step === 5) {
-      if (!isStudent) return;
-      if (isStudent === 'No') {
-        if (!employmentStatus) return;
-        if (employmentStatus === 'Employed' && !isGovtEmployee) return;
-      }
-    }
-    if (step === 6 && (!annualIncome || !familyIncome)) return;
-
-    if (step < 6) {
-      setDirection(1);
-      setStep(s => s + 1);
-    } else {
-      onComplete(compileData());
-    }
+    if (step === 5 && step5Blocked) return;
+    if (step === 6 && step6Blocked) return;
+    if (step < 6) { setDirection(1); setStep(s => stepAfter(s)); } else onComplete(compileData());
   };
 
   const handleBack = () => {
     setDirection(-1);
-    setStep(s => s - 1);
+    setStep(s => stepBefore(s));
   };
 
   const handleReset = () => {
-    setGender('Female');
+    setName('');
+    setGender('');
     setAge('');
     setMaritalStatus('');
     setStateVal('');
@@ -227,16 +230,13 @@ export const QuestionnaireModal: React.FC<QuestionnaireModalProps> = ({ language
 
   return (
     <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
-      {/* Backdrop */}
       <div className="absolute inset-0 bg-black/20 backdrop-blur-sm" onClick={onClose} />
       
       <div className="relative z-10 w-full max-w-4xl flex flex-col items-center">
-        {/* Heading */}
         <h2 className="text-gray-500 font-semibold text-lg sm:text-xl mb-4 text-center">
           {text.title}
         </h2>
         
-        {/* Main Card */}
         <motion.div 
           className="bg-white rounded-3xl shadow-2xl w-full sm:w-7/12 flex flex-col p-6 sm:p-8"
           style={{ minHeight: '550px' }}
@@ -244,11 +244,10 @@ export const QuestionnaireModal: React.FC<QuestionnaireModalProps> = ({ language
           animate={{ opacity: 1, y: 0, scale: 1 }}
           exit={{ opacity: 0, y: 20, scale: 0.95 }}
         >
-          {/* Progress Indicator */}
           <div className="flex items-center justify-center mb-8 relative">
             {step > 1 && (
               <button 
-                onClick={() => setStep(s => s - 1)}
+                onClick={handleBack}
                 className="absolute left-0 text-sm text-gray-400 hover:text-gray-600 font-medium"
               >
                 {text.back}
@@ -266,9 +265,13 @@ export const QuestionnaireModal: React.FC<QuestionnaireModalProps> = ({ language
             </div>
           </div>
 
-          {/* Step 1 Content */}
-          {step === 1 && (
+          {voiceMode && <VoiceProfileFill language={language} onComplete={onComplete} onCancel={() => setVoiceMode(false)} />}
+
+          {!voiceMode && step === 1 && (
             <div className="flex-1 flex flex-col">
+              {online && <button onClick={() => setVoiceMode(true)} className="mb-6 w-full py-4 rounded-2xl font-black text-white text-lg shadow-md"
+                style={{ background: 'linear-gradient(135deg, #FF6B35, #F59E0B)' }}>{GUARD_TEXT.voice[language]}</button>}
+
               <div className="mb-6">
                 <label className="block font-bold text-gray-800 mb-3">
                   {text.nameQuestion} <span className="text-red-500">*</span>
@@ -301,7 +304,7 @@ export const QuestionnaireModal: React.FC<QuestionnaireModalProps> = ({ language
                       }`}
                     >
                       <span className="text-2xl mb-1">{g.icon}</span>
-                      <span className="text-sm font-semibold">{g.id}</span>
+                      <span className="text-sm font-semibold">{optionLabel(g.id, language)}</span>
                     </button>
                   ))}
                 </div>
@@ -315,15 +318,17 @@ export const QuestionnaireModal: React.FC<QuestionnaireModalProps> = ({ language
                   className="font-bold text-xl text-gray-900 border-2 border-gray-300 rounded-xl px-3 py-1 outline-none focus:border-green-500 focus:ring-2 focus:ring-green-200 transition-all bg-white"
                 >
                   <option value="" disabled>{text.select}</option>
-                  {Array.from({ length: 115 }, (_, i) => i + 1).map(num => (
+                  {Array.from({ length: 110 }, (_, i) => i + 1).map(num => (
                     <option key={num} value={num}>{num}</option>
                   ))}
                 </select>
-                <span>{text.years}</span>
+                <span>{g('years')}</span>
               </div>
 
+              {ask.guardianNote && <p className="-mt-3 mb-4 text-sm font-semibold text-amber-700 bg-amber-50 rounded-xl px-3 py-2">{g('guardian')}</p>}
+
               <AnimatePresence>
-                {typeof age === 'number' && age > 18 && (
+                {ask.marital && (
                   <motion.div
                     initial={{ opacity: 0, height: 0, marginTop: 0 }}
                     animate={{ opacity: 1, height: 'auto', marginTop: 24 }}
@@ -344,7 +349,7 @@ export const QuestionnaireModal: React.FC<QuestionnaireModalProps> = ({ language
                               : 'border-gray-200 bg-white text-gray-500 hover:border-gray-300'
                           }`}
                         >
-                          <span className="text-sm font-semibold">{m}</span>
+                          <span className="text-sm font-semibold">{optionLabel(m, language)}</span>
                         </button>
                       ))}
                     </div>
@@ -352,12 +357,11 @@ export const QuestionnaireModal: React.FC<QuestionnaireModalProps> = ({ language
                 )}
               </AnimatePresence>
 
-              {renderActionButtons(!name.trim() || !age || (age > 18 && !maritalStatus), false, false)}
+              {renderActionButtons(step1Blocked, false, false)}
             </div>
           )}
 
-          {/* Step 2 Content */}
-          {step === 2 && (
+          {!voiceMode && step === 2 && (
             <div className="flex-1 flex flex-col">
               <div className="mb-6">
                 <label className="block font-bold text-gray-800 mb-3">
@@ -389,7 +393,7 @@ export const QuestionnaireModal: React.FC<QuestionnaireModalProps> = ({ language
                       }`}
                     >
                       <span className="text-2xl mb-1">{r === 'Urban' ? '🏙️' : '🌾'}</span>
-                      <span className="text-sm font-semibold">{r}</span>
+                      <span className="text-sm font-semibold">{optionLabel(r, language)}</span>
                     </button>
                   ))}
                 </div>
@@ -399,8 +403,7 @@ export const QuestionnaireModal: React.FC<QuestionnaireModalProps> = ({ language
             </div>
           )}
 
-          {/* Step 3 Content */}
-          {step === 3 && (
+          {!voiceMode && step === 3 && (
             <div className="flex-1 flex flex-col">
               <div className="mb-6">
                 <label className="block font-bold text-gray-800 mb-3">
@@ -413,7 +416,8 @@ export const QuestionnaireModal: React.FC<QuestionnaireModalProps> = ({ language
                     { id: 'PVTG', label: 'Particularly Vulnerable Tribal Group (PVTG)' },
                     { id: 'SC', label: 'Scheduled Caste (SC)' },
                     { id: 'ST', label: 'Scheduled Tribe (ST)' },
-                    { id: 'DNT', label: 'De-Notified, Nomadic, and Semi-Nomadic (DNT) communities' }
+                    { id: 'DNT', label: 'De-Notified, Nomadic, and Semi-Nomadic (DNT) communities' },
+                    { id: 'EWS', label: 'Economically Weaker Section (EWS)' }
                   ].map((c) => (
                     <button
                       key={c.id}
@@ -424,7 +428,7 @@ export const QuestionnaireModal: React.FC<QuestionnaireModalProps> = ({ language
                           : 'border-gray-200 bg-white text-gray-500 hover:border-gray-300'
                       }`}
                     >
-                      <span className="text-sm font-bold text-gray-700">{c.label}</span>
+                      <span className="text-sm font-bold text-gray-700">{optionLabel(c.id, language)}</span>
                     </button>
                   ))}
                 </div>
@@ -434,8 +438,7 @@ export const QuestionnaireModal: React.FC<QuestionnaireModalProps> = ({ language
             </div>
           )}
 
-          {/* Step 4 Content */}
-          {step === 4 && (
+          {!voiceMode && step === 4 && (
             <div className="flex-1 flex flex-col">
               <div className="mb-6">
                 <label className="block font-bold text-gray-800 mb-3">
@@ -450,7 +453,7 @@ export const QuestionnaireModal: React.FC<QuestionnaireModalProps> = ({ language
                         isDisability === opt ? 'border-green-500 bg-green-50 text-green-700 shadow-md' : 'border-gray-200 bg-white text-gray-500 hover:border-gray-300'
                       }`}
                     >
-                      {opt}
+                      {optionLabel(opt, language)}
                     </button>
                   ))}
                 </div>
@@ -469,7 +472,7 @@ export const QuestionnaireModal: React.FC<QuestionnaireModalProps> = ({ language
                         isMinority === opt ? 'border-green-500 bg-green-50 text-green-700 shadow-md' : 'border-gray-200 bg-white text-gray-500 hover:border-gray-300'
                       }`}
                     >
-                      {opt}
+                      {optionLabel(opt, language)}
                     </button>
                   ))}
                 </div>
@@ -479,8 +482,7 @@ export const QuestionnaireModal: React.FC<QuestionnaireModalProps> = ({ language
             </div>
           )}
 
-          {/* Step 5 Content */}
-          {step === 5 && (
+          {!voiceMode && step === 5 && (
             <div className="flex-1 flex flex-col">
               <div className="mb-6">
                 <label className="block font-bold text-gray-800 mb-3">
@@ -501,14 +503,14 @@ export const QuestionnaireModal: React.FC<QuestionnaireModalProps> = ({ language
                         isStudent === opt ? 'border-green-500 bg-green-50 text-green-700 shadow-md' : 'border-gray-200 bg-white text-gray-500 hover:border-gray-300'
                       }`}
                     >
-                      {opt}
+                      {optionLabel(opt, language)}
                     </button>
                   ))}
                 </div>
               </div>
 
               <AnimatePresence>
-                {isStudent === 'No' && (
+                {ask.employment && isStudent === 'No' && (
                   <motion.div
                     initial={{ opacity: 0, height: 0, marginTop: 0 }}
                     animate={{ opacity: 1, height: 'auto', marginTop: 24 }}
@@ -519,7 +521,7 @@ export const QuestionnaireModal: React.FC<QuestionnaireModalProps> = ({ language
                       {text.employmentQuestion} <span className="text-red-500">*</span>
                     </label>
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                      {['Employed', 'Unemployed', 'Self-Employed/Entrepreneur'].map((status) => (
+                      {['Farmer', 'Daily wage worker', 'Employed', 'Self-Employed/Entrepreneur', 'Unemployed'].map((status) => (
                         <button
                           key={status}
                           onClick={() => {
@@ -530,7 +532,7 @@ export const QuestionnaireModal: React.FC<QuestionnaireModalProps> = ({ language
                             employmentStatus === status ? 'border-green-500 bg-green-50 text-green-700 shadow-md' : 'border-gray-200 bg-white text-gray-500 hover:border-gray-300'
                           }`}
                         >
-                          {status}
+                          {optionLabel(status, language)}
                         </button>
                       ))}
                     </div>
@@ -539,7 +541,7 @@ export const QuestionnaireModal: React.FC<QuestionnaireModalProps> = ({ language
               </AnimatePresence>
 
               <AnimatePresence>
-                {employmentStatus === 'Employed' && isStudent === 'No' && (
+                {ask.govtEmployee && employmentStatus === 'Employed' && isStudent === 'No' && (
                   <motion.div
                     initial={{ opacity: 0, height: 0, marginTop: 0 }}
                     animate={{ opacity: 1, height: 'auto', marginTop: 24 }}
@@ -558,7 +560,7 @@ export const QuestionnaireModal: React.FC<QuestionnaireModalProps> = ({ language
                             isGovtEmployee === opt ? 'border-green-500 bg-green-50 text-green-700 shadow-md' : 'border-gray-200 bg-white text-gray-500 hover:border-gray-300'
                           }`}
                         >
-                          {opt}
+                          {optionLabel(opt, language)}
                         </button>
                       ))}
                     </div>
@@ -566,17 +568,13 @@ export const QuestionnaireModal: React.FC<QuestionnaireModalProps> = ({ language
                 )}
               </AnimatePresence>
 
-              {renderActionButtons(
-                !isStudent || 
-                (isStudent === 'No' && (!employmentStatus || (employmentStatus === 'Employed' && !isGovtEmployee))), 
-                false, true
-              )}
+              {renderActionButtons(step5Blocked, false, true)}
             </div>
           )}
 
-          {/* Step 6 Content */}
-          {step === 6 && (
+          {!voiceMode && step === 6 && (
             <div className="flex-1 flex flex-col">
+              {ask.ownIncome && (
               <div className="mb-6">
                 <label className="block font-bold text-gray-800 mb-3">
                   {text.annualIncomeQuestion} <span className="text-red-500">*</span>
@@ -586,12 +584,15 @@ export const QuestionnaireModal: React.FC<QuestionnaireModalProps> = ({ language
                   <input
                     type="number"
                     value={annualIncome}
-                    onChange={(e) => setAnnualIncome(e.target.value)}
-                    placeholder="Enter here"
+                    min={0}
+                    inputMode="numeric"
+                    placeholder={g('enterHere')}
+                    onChange={(e) => setAnnualIncome(e.target.value.replace(/\D/g, ''))}
                     className="w-full font-bold text-lg text-gray-900 border-2 border-gray-300 rounded-xl pl-10 pr-4 py-3 outline-none focus:border-green-500 focus:ring-2 focus:ring-green-200 transition-all bg-white"
                   />
                 </div>
               </div>
+              )}
 
               <div className="mb-6">
                 <label className="block font-bold text-gray-800 mb-3 mt-4">
@@ -602,14 +603,18 @@ export const QuestionnaireModal: React.FC<QuestionnaireModalProps> = ({ language
                   <input
                     type="number"
                     value={familyIncome}
-                    onChange={(e) => setFamilyIncome(e.target.value)}
-                    placeholder="Enter here"
+                    min={0}
+                    inputMode="numeric"
+                    placeholder={g('enterHere')}
+                    onChange={(e) => setFamilyIncome(e.target.value.replace(/\D/g, ''))}
                     className="w-full font-bold text-lg text-gray-900 border-2 border-gray-300 rounded-xl pl-10 pr-4 py-3 outline-none focus:border-green-500 focus:ring-2 focus:ring-green-200 transition-all bg-white"
                   />
                 </div>
               </div>
 
-              {renderActionButtons(!annualIncome || !familyIncome, true, true)}
+              {incomeProblem && <p className="text-sm font-semibold text-red-600 -mt-2">{g(incomeProblem)}</p>}
+
+              {renderActionButtons(step6Blocked, true, true)}
             </div>
           )}
         </motion.div>

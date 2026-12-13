@@ -1,5 +1,4 @@
 """
-speech_text.py
 Turns reply text into what the avatar should say aloud: no markdown, links or symbols,
 and scheme codes / acronyms written the way people say them in the reply language, so
 the voice doesn't read "PMFBY" as a word or "₹" as nothing.
@@ -44,7 +43,7 @@ _SPOKEN_CODES: dict[str, dict[str, str]] = {
         "PMKSY": "ਪੀਐਮ ਕ੍ਰਿਸ਼ੀ ਸਿੰਚਾਈ ਯੋਜਨਾ", "PM-JAY": "ਆਯੁਸ਼ਮਾਨ ਭਾਰਤ", "AB": "ਆਯੁਸ਼ਮਾਨ ਭਾਰਤ",
         "PMAY-G": "ਪੀਐਮ ਆਵਾਸ ਯੋਜਨਾ ਗ੍ਰਾਮੀਣ", "PMAY-U": "ਪੀਐਮ ਆਵਾਸ ਯੋਜਨਾ ਸ਼ਹਿਰੀ", "PMUY": "ਉੱਜਵਲਾ ਯੋਜਨਾ",
         "PMJDY": "ਜਨ ਧਨ ਯੋਜਨਾ", "PMSBY": "ਪੀਐਮ ਸੁਰੱਖਿਆ ਬੀਮਾ ਯੋਜਨਾ", "PMJJBY": "ਪੀਐਮ ਜੀਵਨ ਜਯੋਤੀ ਬੀਮਾ ਯੋਜਨਾ",
-        "APY": "ਅਟਲ ਪੈਨਸ਼ਨ ਯੋਜਨਾ", "PMMY": "ਮੁਦਰਾ ਯੋਜਨਾ", "PMMVY": "ਮਾਤ੍ਰ ਵੰਦਨਾ ਯੋਜਨਾ",
+        "APY": "ਅਟਲ ਪੈਨਸ਼ਨ ਯੋਜਨਾ", "PMMY": "ਮੁਦਰਾ ਯੋਜਨਾ", "PMMVY": "ਮਾਤਰੂ ਵੰਦਨਾ ਯੋਜਨਾ",
         "SSY": "ਸੁਕੰਨਿਆ ਸਮ੍ਰਿੱਧੀ ਯੋਜਨਾ", "PM-SYM": "ਪੀਐਮ ਸ਼੍ਰਮ ਯੋਗੀ ਮਾਨਧਨ", "PM-KMY": "ਪੀਐਮ ਕਿਸਾਨ ਮਾਨਧਨ ਯੋਜਨਾ",
         "NSP": "ਨੈਸ਼ਨਲ ਸਕਾਲਰਸ਼ਿਪ ਪੋਰਟਲ", "DBT": "ਡੀਬੀਟੀ", "LPG": "ਐਲਪੀਜੀ", "UAN": "ਯੂਏਐਨ", "OTP": "ਓਟੀਪੀ",
         "RuPay": "ਰੁਪੇ", "Aadhaar": "ਆਧਾਰ",

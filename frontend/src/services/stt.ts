@@ -1,5 +1,4 @@
 /**
- * stt.ts
  * Push-to-talk speech-to-text through Wispr Flow (via the backend, which holds the key).
  * Recording stops on the second mic click, after ~1.5 s of silence, or at 30 s.
  * Callers fall back to the browser's own speech recognition on any error.
@@ -11,7 +10,6 @@ import { recordingToWav16, toBase64 } from '../utils/wav';
 export interface Transcription {
   text: string;
   provider: 'wispr-flow';
-  /** Upload → transcript, measured in the browser. */
   ms: number;
 }
 
@@ -27,7 +25,6 @@ const MAX_RECORDING_MS = 30000;
 
 let flowStatus: Promise<boolean> | null = null;
 
-/** Asks the backend once per session whether Wispr Flow is configured. */
 export function isFlowAvailable(): Promise<boolean> {
   flowStatus ??= fetch(`${API_ORIGIN}/api/stt/status`)
     .then(res => (res.ok ? res.json() : { available: false }))
@@ -55,9 +52,7 @@ async function transcribe(wav: Uint8Array, language: Language, history: ChatTurn
 }
 
 export interface FlowRecording {
-  /** Stop and transcribe what was recorded. */
   stop: () => void;
-  /** Stop and throw the recording away. */
   cancel: () => void;
 }
 

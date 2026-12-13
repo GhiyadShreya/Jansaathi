@@ -1,12 +1,3 @@
-/**
- * LanguageSelect.tsx  (GLB avatar version)
- *
- * WHAT CHANGED vs original:
- *  - Layout is now two-column: GLB avatar idle on LEFT, language chooser on RIGHT.
- *  - ALL text content, language options, speak() calls, onSelect logic: UNCHANGED.
- *  - All styling colours, animations, and LANG_CONFIG: UNCHANGED.
- */
-
 import React, { useEffect, useRef } from 'react';
 import { motion } from 'motion/react';
 import { Language, LANGUAGES } from '../types';
@@ -59,17 +50,14 @@ export const LanguageSelect: React.FC<LanguageSelectProps> = ({ onSelect }) => {
       exit={{ opacity: 0 }}
     >
 
-      {/* Decorative top stripe — UNCHANGED */}
       <div className="absolute top-0 left-0 right-0 h-2 flex z-10">
         {['#FF9933', '#FFFFFF', '#138808', '#FF9933', '#138808', '#FFFFFF', '#FF9933'].map((c, i) => (
           <div key={i} className="flex-1" style={{ background: c }} />
         ))}
       </div>
 
-      {/* ── LEFT HALF: GLB Avatar idle ── */}
       <div className="hidden lg:flex flex-col items-center justify-center w-1/2 relative overflow-hidden"
         style={{ background: 'linear-gradient(160deg, #1a0a2e 0%, #2d1458 50%, #1e0d3a 100%)' }}>
-        {/* Subtle star bg */}
         {Array.from({ length: 20 }).map((_, i) => (
           <motion.div
             key={i}
@@ -85,7 +73,6 @@ export const LanguageSelect: React.FC<LanguageSelectProps> = ({ onSelect }) => {
           />
         ))}
 
-        {/* Glow behind avatar */}
         <div className="absolute inset-0 pointer-events-none"
           style={{ background: 'radial-gradient(ellipse at center 60%, rgba(124,58,237,0.25) 0%, transparent 65%)' }} />
 
@@ -105,7 +92,6 @@ export const LanguageSelect: React.FC<LanguageSelectProps> = ({ onSelect }) => {
           />
         </motion.div>
 
-        {/* Saathi label below avatar */}
         <motion.div
           className="text-center mt-2"
           initial={{ opacity: 0 }}
@@ -117,10 +103,8 @@ export const LanguageSelect: React.FC<LanguageSelectProps> = ({ onSelect }) => {
         </motion.div>
       </div>
 
-      {/* ── RIGHT HALF: Language chooser — all content UNCHANGED ── */}
       <div className="flex flex-col items-center justify-center w-full lg:w-1/2 px-6 relative">
 
-        {/* Logo — UNCHANGED */}
         <motion.div
           className="flex items-center gap-3 mb-10"
           initial={{ y: -30, opacity: 0 }}
@@ -139,7 +123,6 @@ export const LanguageSelect: React.FC<LanguageSelectProps> = ({ onSelect }) => {
           </div>
         </motion.div>
 
-        {/* Header — UNCHANGED */}
         <motion.div
           className="text-center mb-10"
           initial={{ y: -20, opacity: 0 }}
@@ -157,7 +140,6 @@ export const LanguageSelect: React.FC<LanguageSelectProps> = ({ onSelect }) => {
           </div>
         </motion.div>
 
-        {/* Language Buttons 2×2 — UNCHANGED */}
         <div className="grid grid-cols-2 gap-4 w-full max-w-sm">
           {LANG_CONFIG.map(({ lang, icon, color, bg, border }, i) => (
             <motion.button
@@ -198,7 +180,6 @@ export const LanguageSelect: React.FC<LanguageSelectProps> = ({ onSelect }) => {
           ))}
         </div>
 
-        {/* Voice hint — UNCHANGED */}
         <motion.div
           className="mt-8 flex items-center gap-2 px-4 py-2.5 rounded-full"
           style={{ background: 'rgba(255,107,53,0.1)', border: '1px solid rgba(255,107,53,0.2)' }}
@@ -220,7 +201,6 @@ export const LanguageSelect: React.FC<LanguageSelectProps> = ({ onSelect }) => {
         </motion.div>
       </div>
 
-      {/* Bottom decoration — UNCHANGED */}
       <div className="absolute bottom-0 left-0 right-0 h-1 flex">
         {['#FF9933', '#FFFFFF', '#138808'].map((c, i) => (
           <div key={i} className="flex-1" style={{ background: c }} />

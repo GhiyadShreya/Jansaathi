@@ -1,189 +1,209 @@
-import React, { useState } from 'react';
-import { motion, AnimatePresence } from 'motion/react';
-import { ShieldCheck } from 'lucide-react';
-
-import { Language, UserProfile } from '../../types';
-import { verifyDocument } from '../../services/api';
-import { speak } from '../../services/tts';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { CheckCircle2, Loader2, Lock, Upload, XCircle } from 'lucide-react';
+import { Language, Scheme, UserProfile } from '../../types';
+import { checkDocumentPhoto, DocCheck, DocType, getVerifySchemes, VerifyScheme } from '../../services/api';
 import { Tab } from '../../hooks/useAppState';
 import { tr } from '../../utils/i18n';
+import { DOC_ICONS, docName, verdictMessage } from '../../utils/documents';
+import { useGuide, GuideStep } from '../../hooks/useGuide';
+import { verifyDocsGuide, verifyNextText } from '../../utils/guideScripts';
+import { Highlight } from '../ui/Highlight';
+import { useFormFill } from '../FormFillModal';
+import { isFillable } from '../../utils/officialForms';
+import { isOnline, OFFLINE_TEXT } from '../../utils/online';
 
-const SCHEME_OPTIONS = [
-  'Post-Matric Scholarship',
-  'PM-Kisan Samman Nidhi',
-  'Ayushman Bharat PM-JAY',
-  'PM Mudra Yojana',
-  'PM Ujjwala Yojana',
-];
+const T = {
+  title: { en: 'Document Check', hi: 'दस्तावेज़ जाँच', pa: 'ਦਸਤਾਵੇਜ਼ ਜਾਂਚ', gu: 'દસ્તાવેજ ચકાસણી' },
+  scheme: { en: 'Choose a scheme', hi: 'योजना चुनें', pa: 'ਯੋਜਨਾ ਚੁਣੋ', gu: 'યોજના પસંદ કરો' },
+  pick: { en: '— Choose a scheme —', hi: '— योजना चुनें —', pa: '— ਯੋਜਨਾ ਚੁਣੋ —', gu: '— યોજના પસંદ કરો —' },
+  yours: { en: 'Schemes you may be eligible for', hi: 'आपके लिए योजनाएँ', pa: 'ਤੁਹਾਡੇ ਲਈ ਯੋਜਨਾਵਾਂ', gu: 'તમારા માટે યોજનાઓ' },
+  others: { en: 'Other schemes', hi: 'अन्य योजनाएँ', pa: 'ਹੋਰ ਯੋਜਨਾਵਾਂ', gu: 'અન્ય યોજનાઓ' },
+  upload: { en: 'Upload photo or PDF', hi: 'फ़ोटो या PDF अपलोड करें', pa: 'ਫ਼ੋਟੋ ਜਾਂ PDF ਅਪਲੋਡ ਕਰੋ', gu: 'ફોટો અથવા PDF અપલોડ કરો' },
+  replace: { en: 'Upload again', hi: 'फिर से अपलोड करें', pa: 'ਮੁੜ ਅਪਲੋਡ ਕਰੋ', gu: 'ફરી અપલોડ કરો' },
+  checking: { en: 'Checking…', hi: 'जाँच हो रही है…', pa: 'ਜਾਂਚ ਹੋ ਰਹੀ ਹੈ…', gu: 'ચકાસણી થઈ રહી છે…' },
+  waiting: { en: 'Not uploaded yet', hi: 'अभी अपलोड नहीं हुआ', pa: 'ਅਜੇ ਅਪਲੋਡ ਨਹੀਂ ਹੋਇਆ', gu: 'હજુ અપલોડ થયું નથી' },
+  progress: { en: '{n} of {m} documents verified', hi: '{m} में से {n} दस्तावेज़ सही', pa: '{m} ਵਿੱਚੋਂ {n} ਦਸਤਾਵੇਜ਼ ਸਹੀ', gu: '{m} માંથી {n} દસ્તાવેજ સાચા' },
+  allDone: {
+    en: 'All documents for {scheme} are verified. You are ready to apply.',
+    hi: '{scheme} के सभी दस्तावेज़ सही हैं। आप आवेदन के लिए तैयार हैं।',
+    pa: '{scheme} ਦੇ ਸਾਰੇ ਦਸਤਾਵੇਜ਼ ਸਹੀ ਹਨ। ਤੁਸੀਂ ਅਰਜ਼ੀ ਲਈ ਤਿਆਰ ਹੋ।',
+    gu: '{scheme} માટેના બધા દસ્તાવેજ સાચા છે. તમે અરજી માટે તૈયાર છો.',
+  },
+  failed: { en: 'Could not check the document right now. Please try again.', hi: 'अभी दस्तावेज़ की जाँच नहीं हो सकी। कृपया दोबारा कोशिश करें।', pa: 'ਹੁਣੇ ਦਸਤਾਵੇਜ਼ ਦੀ ਜਾਂਚ ਨਹੀਂ ਹੋ ਸਕੀ। ਕਿਰਪਾ ਕਰਕੇ ਦੁਬਾਰਾ ਕੋਸ਼ਿਸ਼ ਕਰੋ।', gu: 'અત્યારે દસ્તાવેજ ચકાસી શકાયો નહીં. કૃપા કરીને ફરી પ્રયાસ કરો.' },
+  privacy: { en: 'Your files are not stored or sent to any cloud AI. ID numbers are masked.', hi: 'आपकी फ़ाइलें न सेव होती हैं, न किसी क्लाउड AI को भेजी जाती हैं। पहचान संख्याएँ छिपाई जाती हैं।', pa: 'ਤੁਹਾਡੀਆਂ ਫ਼ਾਈਲਾਂ ਨਾ ਸੇਵ ਹੁੰਦੀਆਂ ਹਨ, ਨਾ ਕਿਸੇ ਕਲਾਊਡ AI ਨੂੰ ਭੇਜੀਆਂ ਜਾਂਦੀਆਂ ਹਨ। ਪਛਾਣ ਨੰਬਰ ਲੁਕਾਏ ਜਾਂਦੇ ਹਨ।', gu: 'તમારી ફાઇલો સેવ થતી નથી કે કોઈ ક્લાઉડ AI ને મોકલાતી નથી. ઓળખ નંબર છુપાવવામાં આવે છે.' },
+  noDocs: { en: 'No standard document list for this scheme. Check its official website.', hi: 'इस योजना के लिए दस्तावेज़ सूची उपलब्ध नहीं है। आधिकारिक वेबसाइट देखें।', pa: 'ਇਸ ਯੋਜਨਾ ਲਈ ਦਸਤਾਵੇਜ਼ ਸੂਚੀ ਉਪਲਬਧ ਨਹੀਂ ਹੈ। ਸਰਕਾਰੀ ਵੈੱਬਸਾਈਟ ਵੇਖੋ।', gu: 'આ યોજના માટે દસ્તાવેજ યાદી ઉપલબ્ધ નથી. સત્તાવાર વેબસાઇટ જુઓ.' },
+};
 
-interface VerifyTabProps {
+type Slot = { status: 'idle' | 'checking' | 'ok' | 'bad' | 'error'; result?: DocCheck; file?: string; offline?: boolean };
+
+interface Props {
   language: Language;
   profile: UserProfile;
-  setActiveTab: (tab: Tab) => void;
+  setProfile: (p: UserProfile) => void;
+  schemes: Scheme[];
+  setActiveTab: (t: Tab) => void;
   isThinking: boolean;
 }
 
-export const VerifyTab: React.FC<VerifyTabProps> = ({ language, profile, setActiveTab, isThinking: parentThinking }) => {
-  const [selectedScheme, setSelectedScheme] = useState('Post-Matric Scholarship');
-  const [isVerifying, setIsVerifying] = useState(false);
-  const [result, setResult] = useState<{ valid: boolean; reason: string } | null>(null);
+const fill = (s: string, vars: Record<string, string | number>) => s.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? ''));
 
-  const digilockerLabels: Record<Language, string> = {
-    en: 'OR verify with DigiLocker',
-    hi: 'या DigiLocker से सत्यापित करें',
-    pa: 'ਜਾਂ DigiLocker ਨਾਲ ਪ੍ਰਮਾਣਿਤ ਕਰੋ',
-    gu: 'અથવા DigiLocker થી ચકાસો',
+export const VerifyTab: React.FC<Props> = ({ language, schemes, profile, setProfile }) => {
+  const [catalog, setCatalog] = useState<VerifyScheme[]>([]);
+  const [code, setCode] = useState('');
+  const [slots, setSlots] = useState<Record<string, Slot>>({});
+  const inputs = useRef<Record<string, HTMLInputElement | null>>({});
+  const slotsRef = useRef(slots);
+  slotsRef.current = slots;
+  const L = (k: keyof typeof T) => tr(language, T[k]);
+  const guide = useGuide();
+  const openForm = useFormFill();
+
+  useEffect(() => { getVerifySchemes().then(setCatalog); }, []);
+
+  const matched = useMemo(
+    () => schemes.filter(s => s.code && s.doc_types?.length).map(s => ({ code: s.code!, name: s.title, doc_types: s.doc_types as DocType[] })),
+    [schemes],
+  );
+  const others = catalog.filter(c => !matched.some(m => m.code === c.code));
+  const options = [...matched, ...others];
+  const selected = options.find(o => o.code === code);
+  const docs = selected?.doc_types ?? [];
+
+  useEffect(() => { setSlots({}); }, [selected?.code]);
+
+  const verified = docs.filter(d => slots[d]?.status === 'ok').length;
+  const allDone = docs.length > 0 && verified === docs.length;
+
+  const onFile = async (doc: DocType, e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !selected) return;
+    if (!isOnline()) {
+      setSlots(s => ({ ...s, [doc]: { status: 'error', file: file.name, offline: true } }));
+      guide.run([{ text: OFFLINE_TEXT.docCheck[language], highlight: `doc:${doc}` }]);
+      return;
+    }
+    setSlots(s => ({ ...s, [doc]: { status: 'checking', file: file.name } }));
+    const res = await checkDocumentPhoto(file, selected.name, language, doc);
+    if (!res) {
+      setSlots(s => ({ ...s, [doc]: { status: 'error', file: file.name } }));
+      guide.run([{ text: L('failed'), highlight: `doc:${doc}` }]);
+      return;
+    }
+    const next = { ...slotsRef.current, [doc]: { status: res.valid ? 'ok' : 'bad', result: res, file: file.name } as Slot };
+    slotsRef.current = next;
+    setSlots(next);
+    if (res.valid && !(profile.verified_docs ?? []).includes(doc)) {
+      setProfile({ ...profile, verified_docs: [...(profile.verified_docs ?? []), doc] });
+    }
+    const steps: GuideStep[] = [{ text: verdictMessage(res, doc, language), highlight: `doc:${doc}`, mood: res.valid ? 'happy' : 'sad' }];
+    const pending = docs.find(d => next[d]?.status !== 'ok');
+    if (!pending) steps.push({ text: fill(L('allDone'), { scheme: selected.name }), mood: 'happy' });
+    else if (res.valid) steps.push({ text: verifyNextText(pending, language), highlight: `doc:${pending}` });
+    guide.run(steps);
   };
 
-  const handleVerify = async () => {
-    if (!selectedScheme || profile.documents.length === 0) return;
-    setIsVerifying(true);
-    const docName = profile.documents[0] || 'Aadhaar Card';
-    const res = await verifyDocument(docName, selectedScheme, language);
-    setResult(res);
-    setIsVerifying(false);
-    speak(res.reason, language);
+  const chooseScheme = (next: string) => {
+    setCode(next);
+    const scheme = options.find(o => o.code === next);
+    if (scheme) guide.run(verifyDocsGuide(scheme.name, scheme.doc_types, language));
   };
-
-  const isLoading = isVerifying || parentThinking;
 
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
-      className="max-w-lg mx-auto space-y-5"
-    >
-      {/* Header */}
-      <div
-        className="rounded-3xl p-6"
-        style={{ background: 'linear-gradient(135deg, #D1FAE5, #A7F3D0)', border: '1px solid #6EE7B7' }}
-      >
-        <div className="flex items-center gap-3">
-          <div className="w-12 h-12 rounded-2xl flex items-center justify-center text-2xl" style={{ background: 'white' }}>
-            🛡️
-          </div>
-          <div>
-            <h2 className="text-xl font-black text-green-900" style={{ fontFamily: "'Baloo 2', 'Baloo Bhai 2', 'Baloo Paaji 2', cursive" }}>
-              {tr(language, { en: 'Document Verification', hi: 'दस्तावेज़ सत्यापन', pa: 'ਦਸਤਾਵੇਜ਼ ਤਸਦੀਕ', gu: 'દસ્તાવેજ ચકાસણી' })}
-            </h2>
-            <p className="text-sm text-green-700">
-              {tr(language, { en: 'Check if your documents are valid', hi: 'जांचें कि आपके दस्तावेज़ सही हैं', pa: 'ਜਾਂਚੋ ਕਿ ਤੁਹਾਡੇ ਦਸਤਾਵੇਜ਼ ਸਹੀ ਹਨ', gu: 'તપાસો કે તમારા દસ્તાવેજો માન્ય છે' })}
-            </p>
-          </div>
-        </div>
+    <div className="max-w-4xl mx-auto space-y-5">
+      <div className="rounded-3xl p-6 bg-green-100 border border-green-300">
+        <h2 className="text-xl font-black text-green-900">🛡️ {L('title')}</h2>
       </div>
 
-      {/* Form card */}
-      <div className="rounded-3xl p-6 space-y-5" style={{ background: 'white', border: '1px solid #F0EDE8' }}>
-
-        {/* Scheme select */}
-        <div>
-          <label className="block text-xs font-black uppercase tracking-wider text-gray-400 mb-2">
-            🏛️ {tr(language, { en: 'Select Scheme', hi: 'योजना चुनें', pa: 'ਯੋਜਨਾ ਚੁਣੋ', gu: 'યોજના પસંદ કરો' })}
-          </label>
-          <select
-            value={selectedScheme}
-            onChange={e => setSelectedScheme(e.target.value)}
-            className="w-full px-4 py-3 rounded-2xl text-sm font-medium outline-none transition-all"
-            style={{ background: '#FBF8F4', border: '2px solid #F0EDE8', color: '#374151' }}
-            onFocus={e => (e.target.style.borderColor = '#059669')}
-            onBlur={e => (e.target.style.borderColor = '#F0EDE8')}
-          >
-            {SCHEME_OPTIONS.map(s => <option key={s} value={s}>{s}</option>)}
-          </select>
-        </div>
-
-        {/* Documents */}
-        <div>
-          <label className="block text-xs font-black uppercase tracking-wider text-gray-400 mb-2">
-            📄 {tr(language, { en: 'Your Documents', hi: 'आपके दस्तावेज़', pa: 'ਤੁਹਾਡੇ ਦਸਤਾਵੇਜ਼', gu: 'તમારા દસ્તાવેજો' })}
-          </label>
-          {profile.documents.length === 0 ? (
-            <div className="p-6 rounded-2xl text-center border-2 border-dashed" style={{ borderColor: '#F0EDE8' }}>
-              <p className="text-sm text-gray-400">
-                {tr(language, { en: 'Add documents in your Profile section.', hi: 'प्रोफ़ाइल में दस्तावेज़ जोड़ें।', pa: 'ਆਪਣੀ ਪ੍ਰੋਫਾਈਲ ਵਿੱਚ ਦਸਤਾਵੇਜ਼ ਜੋੜੋ।', gu: 'તમારી પ્રોફાઇલમાં દસ્તાવેજો ઉમેરો.' })}
-              </p>
-              <button
-                onClick={() => setActiveTab('profile')}
-                className="mt-3 px-4 py-2 rounded-xl text-xs font-bold transition-all hover:scale-105"
-                style={{ background: '#FFF7ED', color: '#D97706' }}
-              >
-                {tr(language, { en: 'Go to Profile →', hi: 'प्रोफ़ाइल जाएं →', pa: 'ਪ੍ਰੋਫਾਈਲ ਤੇ ਜਾਓ →', gu: 'પ્રોફાઇલ પર જાઓ →' })}
-              </button>
-            </div>
-          ) : (
-            <div className="flex flex-wrap gap-2">
-              {profile.documents.map(doc => (
-                <div key={doc} className="flex items-center gap-2 px-3 py-2 rounded-xl text-sm font-medium"
-                  style={{ background: '#D1FAE5', color: '#065F46' }}>
-                  📎 {doc}
-                </div>
-              ))}
-            </div>
+      <div className="rounded-3xl p-6 space-y-5 bg-white border border-[#F0EDE8]">
+        <label className="block text-xs font-black uppercase tracking-wider text-gray-400">🏛️ {L('scheme')}</label>
+        <Highlight id="verify-scheme">
+        <select value={selected?.code ?? ''} onChange={e => chooseScheme(e.target.value)}
+          className="w-full px-4 py-3 rounded-2xl text-sm font-medium bg-[#FBF8F4] border-2 border-[#F0EDE8]">
+          <option value="" disabled>{L('pick')}</option>
+          {matched.length > 0 && (
+            <optgroup label={L('yours')}>
+              {matched.map(o => <option key={o.code} value={o.code}>{o.name}</option>)}
+            </optgroup>
           )}
-        </div>
+          <optgroup label={L('others')}>
+            {others.map(o => <option key={o.code} value={o.code}>{o.name}</option>)}
+          </optgroup>
+        </select>
+        </Highlight>
 
-        {/* Action buttons */}
-        <div className="flex flex-col gap-3">
-          <button
-            onClick={handleVerify}
-            disabled={isLoading || profile.documents.length === 0}
-            className="w-full py-4 rounded-2xl font-black text-white text-base transition-all flex items-center justify-center gap-2 disabled:opacity-50"
-            style={{ background: isLoading ? '#9CA3AF' : 'linear-gradient(135deg, #059669, #10B981)', fontFamily: "'Baloo 2', 'Baloo Bhai 2', 'Baloo Paaji 2', cursive" }}
-          >
-            {isLoading ? (
-              <>
-                <motion.div
-                  className="w-5 h-5 rounded-full border-2 border-white/40 border-t-white"
-                  animate={{ rotate: 360 }}
-                  transition={{ duration: 0.8, repeat: Infinity, ease: 'linear' }}
-                />
-                {tr(language, { en: 'Verifying...', hi: 'जाँच हो रही है...', pa: 'ਜਾਂਚ ਹੋ ਰਹੀ ਹੈ...', gu: 'ચકાસણી થઈ રહી છે...' })}
-              </>
-            ) : (
-              <><ShieldCheck size={20} /> {tr(language, { en: 'Verify Now', hi: 'सत्यापित करें', pa: 'ਹੁਣੇ ਤਸਦੀਕ ਕਰੋ', gu: 'હમણાં ચકાસો' })}</>
-            )}
-          </button>
-          
-          <a
-            href="https://www.digilocker.gov.in/"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="w-full flex items-center justify-center gap-2 py-3.5 rounded-2xl text-sm font-bold transition-all hover:opacity-90 cursor-pointer shadow-sm border border-[#173F5F]"
-            style={{ background: 'linear-gradient(to right, #0F2027, #203A43, #2C5364)', color: 'white', fontFamily: "'Baloo 2', 'Baloo Bhai 2', 'Baloo Paaji 2', cursive" }}
-          >
-            <ShieldCheck size={18} className="text-blue-400" />
-            {digilockerLabels[language]}
-          </a>
-        </div>
-
-        {/* Result */}
-        <AnimatePresence>
-          {result && (
-            <motion.div
-              initial={{ opacity: 0, y: 10, scale: 0.95 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.95 }}
-              className="p-5 rounded-2xl"
-              style={{
-                background: result.valid ? '#F0FDF4' : '#FEF2F2',
-                border: `2px solid ${result.valid ? '#86EFAC' : '#FECACA'}`,
-              }}
-            >
-              <div className="flex items-center gap-3 mb-2">
-                <span className="text-2xl">{result.valid ? '✅' : '❌'}</span>
-                <h4 className="font-black text-gray-900">
-                  {result.valid
-                    ? (tr(language, { en: 'Verification Successful!', hi: 'सत्यापन सफल!', pa: 'ਤਸਦੀਕ ਸਫਲ!', gu: 'ચકાસણી સફળ!' }))
-                    : (tr(language, { en: 'Verification Failed', hi: 'सत्यापन असफल', pa: 'ਤਸਦੀਕ ਅਸਫਲ', gu: 'ચકાસણી નિષ્ફળ' }))}
-                </h4>
+        {docs.length > 0 ? (
+          <>
+            <div>
+              <div className="flex justify-between text-sm font-bold text-gray-600 mb-2">
+                <span>{fill(L('progress'), { n: verified, m: docs.length })}</span>
               </div>
-              <p className="text-sm leading-relaxed" style={{ color: result.valid ? '#166534' : '#991B1B' }}>
-                {result.reason}
-              </p>
-            </motion.div>
-          )}
-        </AnimatePresence>
+              <div className="h-2.5 rounded-full bg-gray-100 overflow-hidden">
+                <div className="h-full rounded-full bg-green-500 transition-all" style={{ width: `${(verified / docs.length) * 100}%` }} />
+              </div>
+            </div>
+
+            {allDone && (
+              <div className="flex items-center gap-3 p-4 rounded-2xl bg-green-50 border-2 border-green-300">
+                <CheckCircle2 className="text-green-600 shrink-0" size={28} />
+                <p className="font-bold text-green-900 flex-1">{fill(L('allDone'), { scheme: selected!.name })}</p>
+                {isFillable(selected!.code) && (
+                  <button onClick={() => openForm(selected!.code as 'PMJJBY' | 'PMSBY')}
+                    className="shrink-0 px-4 py-2 rounded-xl font-black text-white text-sm" style={{ background: 'linear-gradient(135deg, #059669, #10B981)' }}>
+                    📝 {tr(language, { en: 'Fill form', hi: 'फ़ॉर्म भरें', pa: 'ਫ਼ਾਰਮ ਭਰੋ', gu: 'ફોર્મ ભરો' })}
+                  </button>
+                )}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {docs.map(doc => {
+                const slot = slots[doc] ?? { status: 'idle' };
+                const tone = slot.status === 'ok' ? 'border-green-400 bg-green-50'
+                  : slot.status === 'bad' || slot.status === 'error' ? 'border-red-300 bg-red-50' : 'border-[#F0EDE8] bg-[#FBF8F4]';
+                return (
+                  <Highlight key={doc} id={`doc:${doc}`} className="h-full">
+                  <div className={`h-full rounded-2xl border-2 p-4 flex flex-col gap-3 transition-colors ${tone}`}>
+                    <div className="flex items-center gap-3">
+                      <span className="text-2xl">{DOC_ICONS[doc]}</span>
+                      <span className="font-black text-gray-900 flex-1">{docName(doc, language)}</span>
+                      {slot.status === 'ok' && <CheckCircle2 className="text-green-600" size={26} />}
+                      {(slot.status === 'bad' || slot.status === 'error') && <XCircle className="text-red-600" size={26} />}
+                      {slot.status === 'checking' && <Loader2 className="text-gray-400 animate-spin" size={24} />}
+                    </div>
+
+                    <div className="text-sm min-h-[2.5rem]">
+                      {slot.status === 'idle' && <span className="text-gray-400">{L('waiting')}</span>}
+                      {slot.status === 'checking' && <span className="text-gray-500">{L('checking')}</span>}
+                      {slot.status === 'error' && <span className="font-semibold text-red-700">{slot.offline ? OFFLINE_TEXT.docCheck[language] : L('failed')}</span>}
+                      {slot.result && (
+                        <span className={`font-semibold ${slot.status === 'ok' ? 'text-green-800' : 'text-red-700'}`}>
+                          {verdictMessage(slot.result, doc, language)}
+                          {slot.result.masked_id && <span className="block font-mono text-gray-600">{slot.result.masked_id}</span>}
+                        </span>
+                      )}
+                      {slot.result?.problems.map(p => <span key={p} className="block text-amber-800">⚠️ {p}</span>)}
+                    </div>
+
+                    <input ref={el => { inputs.current[doc] = el; }} type="file" accept="image/*,application/pdf"
+                      className="hidden" onChange={e => onFile(doc, e)} />
+                    <button onClick={() => inputs.current[doc]?.click()} disabled={slot.status === 'checking'}
+                      className="mt-auto w-full py-2.5 rounded-xl font-bold text-sm flex items-center justify-center gap-2 disabled:opacity-60 text-white"
+                      style={{ background: slot.status === 'ok' ? '#6B7280' : 'linear-gradient(135deg, #059669, #10B981)' }}>
+                      <Upload size={16} /> {slot.status === 'idle' ? L('upload') : L('replace')}
+                    </button>
+                  </div>
+                  </Highlight>
+                );
+              })}
+            </div>
+          </>
+        ) : (
+          selected && <p className="text-sm text-gray-500">{L('noDocs')}</p>
+        )}
+
+        <p className="flex items-start gap-2 text-xs text-gray-500"><Lock size={14} className="shrink-0 mt-0.5" /> {L('privacy')}</p>
       </div>
-    </motion.div>
+    </div>
   );
 };

@@ -1,5 +1,4 @@
 /**
- * wav.ts
  * Recorded speech → 16 kHz mono 16-bit PCM WAV, the format Wispr Flow requires.
  */
 

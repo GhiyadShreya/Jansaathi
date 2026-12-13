@@ -76,6 +76,21 @@ SCHEMES: list[tuple[str, str, str, str, str]] = [
 ]
 
 
+# Money each scheme gives, taken only from the facts above (tests check that every amount
+# appears in its scheme's facts). kind: yearly cash, one_time cash, cover (insurance or
+# health cover, not cash), pension (per month, after 60).
+BENEFITS: dict[str, dict] = {
+    "PM-KISAN": {"kind": "yearly", "amount": 6000},
+    "PMMVY": {"kind": "one_time", "amount": 5000},
+    "PM Vishwakarma": {"kind": "one_time", "amount": 15000},
+    "AB PM-JAY": {"kind": "cover", "amount": 500000},
+    "PMJJBY": {"kind": "cover", "amount": 200000, "premium": 436},
+    "PMSBY": {"kind": "cover", "amount": 200000, "premium": 20},
+    "PM-KMY": {"kind": "pension", "amount": 3000},
+    "PM-SYM": {"kind": "pension", "amount": 3000},
+    "APY": {"kind": "pension", "amount": 1000, "max_amount": 5000},
+}
+
 def reference_block(include_hindi: bool = False) -> str:
     # Hindi names are only added when replying in Hindi: Devanagari costs many tokens and
     # Groq's free tier allows only ~8k tokens per minute.

@@ -16,6 +16,13 @@ import { NotificationPanel } from './components/NotificationPanel';
 import { useAppState } from './hooks/useAppState';
 import { useChat } from './hooks/useChat';
 import { createEmptyProfile } from './services/storage';
+import { GuideContext, markGuided, useGuideState, wasGuided } from './hooks/useGuide';
+import { chatGuide, homeGuide, profileGuide, verifyGuide } from './utils/guideScripts';
+import { loadReference } from './services/reference';
+import { computeInsights } from './utils/insights';
+import { rupees } from './components/InsightsPanel';
+import { FormFillProvider } from './components/FormFillModal';
+import { OFFLINE_TEXT, useOnline } from './utils/online';
 
 export default function App() {
   const app = useAppState();
@@ -23,25 +30,53 @@ export default function App() {
 
   const [showQuestionnaire, setShowQuestionnaire] = useState(false);
 
-  // Skip the initial Genie intro (purple page)
   useEffect(() => {
     if (app.appStep === 'genie') {
       app.setAppStep('language');
     }
   }, [app.appStep, app]);
 
-  // Clear chat when language changes
   useEffect(() => {
     chat.clearHistory();
   }, [app.language]);
 
+  const guide = useGuideState(app.language, chat.isSpeaking);
+  const online = useOnline();
+
+  // First visit to each tab after the questionnaire: the avatar explains what to do there.
+  useEffect(() => {
+    if (!app.guideReady || app.appStep !== 'dashboard' || app.isLoadingSchemes) return;
+    const tab = app.activeTab;
+    if (wasGuided(tab)) return;
+    markGuided(tab);
+    if (tab === 'dashboard') {
+      loadReference().then(reference => {
+        const { yearly } = computeInsights(reference, app.profile);
+        guide.run(homeGuide(app.schemes, app.profile, app.language, yearly ? rupees(yearly, app.language) : undefined));
+      });
+      return;
+    }
+    guide.run(
+      tab === 'profile' ? profileGuide(app.schemes, app.language)
+        : tab === 'chat' ? chatGuide(app.language)
+        : verifyGuide(app.schemes, app.language),
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [app.guideReady, app.appStep, app.activeTab, app.isLoadingSchemes]);
+
   if (app.appStep === 'genie') return null;
   if (app.appStep === 'language') return <LanguageSelect onSelect={(lang) => {
+    if (app.hasSavedProfile()) {
+      app.resumeSession(lang);
+      return;
+    }
     app.startFreshSession(lang);
     setShowQuestionnaire(true);
   }} />;
 
   return (
+    <GuideContext.Provider value={guide}>
+    <FormFillProvider language={app.language} profile={app.profile}>
     <div className="min-h-screen" style={{ background: '#FBF8F4', fontFamily: "'Inter', 'Noto Sans Devanagari', 'Noto Sans Gujarati', 'Noto Sans Gurmukhi', system-ui, sans-serif" }}>
 
       <AnimatePresence>
@@ -49,19 +84,10 @@ export default function App() {
           <QuestionnaireModal
             language={app.language}
             onComplete={(data) => {
-              app.setProfile({
-                ...createEmptyProfile(),
-                ...data,
-                occupation: data.employmentStatus || '',
-                income: data.annualIncome || '',
-              });
+              const next = { ...createEmptyProfile(), ...data };
+              app.setProfile(next);
               setShowQuestionnaire(false);
-              // Automatically trigger a scheme search to fetch matches 
-              setTimeout(() => {
-                if (app.handleSaveProfile) {
-                  app.handleSaveProfile({ useWelcomeGreeting: true });
-                }
-              }, 100);
+              app.handleSaveProfile({ useWelcomeGreeting: true, profile: next });
             }}
             onClose={() => setShowQuestionnaire(false)}
           />
@@ -76,6 +102,7 @@ export default function App() {
         showNotifications={app.showNotifications}
         setShowNotifications={app.setShowNotifications}
         setAppStep={app.setAppStep}
+        onRestart={app.handleRestartIntro}
         renderNotificationPanel={
           <AnimatePresence>
             {app.showNotifications && (
@@ -92,6 +119,12 @@ export default function App() {
 
       {app.showNotifications && (
         <div className="fixed inset-0 z-30" onClick={() => app.setShowNotifications(false)} />
+      )}
+
+      {!online && (
+        <div role="status" className="bg-amber-100 border-b border-amber-300 text-amber-900 text-sm font-semibold px-4 py-2.5 text-center">
+          📴 {OFFLINE_TEXT.banner[app.language]}
+        </div>
       )}
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6">
@@ -143,6 +176,7 @@ export default function App() {
                   setProfile={app.setProfile}
                   onSave={app.handleSaveProfile}
                   isSaving={app.isLoadingSchemes}
+                  onRestart={app.handleRestartIntro}
                 />
               )}
 
@@ -160,6 +194,8 @@ export default function App() {
                   key="verify"
                   language={app.language}
                   profile={app.profile}
+                  schemes={app.schemes}
+                  setProfile={app.setProfile}
                   setActiveTab={app.setActiveTab}
                   isThinking={chat.isThinking}
                 />
@@ -179,5 +215,7 @@ export default function App() {
 
       <div className="lg:hidden h-24" />
     </div>
+    </FormFillProvider>
+    </GuideContext.Provider>
   );
 }

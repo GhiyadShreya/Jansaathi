@@ -1,13 +1,3 @@
-/**
- * GenieIntro.tsx  (GLB avatar version)
- *
- * WHAT CHANGED vs original:
- *  - The SVG genie + magic lamp are removed.
- *  - A GLBAvatar renders centered, fully idle (no speech, no gesture).
- *  - Phase sequence + onComplete timing: UNCHANGED.
- *  - Stars, sparkles, title, skip button: UNCHANGED.
- */
-
 import React, { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { GLBAvatar } from './GLBAvatar';
@@ -21,14 +11,12 @@ export const GenieIntro: React.FC<GenieIntroProps> = ({ onComplete }) => {
   const [sparkles, setSparkles] = useState<{ id: number; x: number; y: number; scale: number }[]>([]);
 
   useEffect(() => {
-    // Phase sequence — UNCHANGED from original
     const t1 = setTimeout(() => setPhase('smoke'), 800);
     const t2 = setTimeout(() => setPhase('genie'), 1600);
     const t3 = setTimeout(() => { setPhase('speak'); }, 2400);
     const t4 = setTimeout(() => setPhase('done'), 4800);
     const t5 = setTimeout(onComplete, 5200);
 
-    // Sparkle bursts — UNCHANGED
     const sparkleInterval = setInterval(() => {
       setSparkles(prev => [...prev.slice(-15), {
         id: Date.now(),
@@ -51,7 +39,6 @@ export const GenieIntro: React.FC<GenieIntroProps> = ({ onComplete }) => {
       exit={{ opacity: 0, scale: 1.05 }}
       transition={{ duration: 0.5 }}
     >
-      {/* Stars background — UNCHANGED */}
       {Array.from({ length: 40 }).map((_, i) => (
         <motion.div
           key={i}
@@ -67,11 +54,9 @@ export const GenieIntro: React.FC<GenieIntroProps> = ({ onComplete }) => {
         />
       ))}
 
-      {/* Floor glow */}
       <div className="absolute bottom-1/4 left-1/2 -translate-x-1/2 w-64 h-16 rounded-full blur-3xl opacity-40"
         style={{ background: 'radial-gradient(ellipse, #F59E0B 0%, transparent 70%)' }} />
 
-      {/* Subtle shimmer during lamp phase */}
       {phase === 'lamp' && (
         <motion.div
           className="absolute"
@@ -88,7 +73,6 @@ export const GenieIntro: React.FC<GenieIntroProps> = ({ onComplete }) => {
         </motion.div>
       )}
 
-      {/* Smoke puffs */}
       <AnimatePresence>
         {phase === 'smoke' && (
           <motion.div className="absolute" style={{ bottom: '22%', left: '50%', transform: 'translateX(-50%)' }}>
@@ -117,7 +101,6 @@ export const GenieIntro: React.FC<GenieIntroProps> = ({ onComplete }) => {
         )}
       </AnimatePresence>
 
-      {/* ── GLB AVATAR — idle, no speech ── */}
       <AnimatePresence>
         {(phase === 'genie' || phase === 'speak' || phase === 'done') && (
           <motion.div
@@ -128,7 +111,6 @@ export const GenieIntro: React.FC<GenieIntroProps> = ({ onComplete }) => {
             exit={{ opacity: 0 }}
             transition={{ type: 'spring', damping: 14, stiffness: 70 }}
           >
-            {/* Purple glow aura */}
             <motion.div
               className="absolute rounded-full blur-3xl pointer-events-none"
               animate={{ opacity: [0.3, 0.7, 0.3], scale: [1, 1.15, 1] }}
@@ -150,7 +132,6 @@ export const GenieIntro: React.FC<GenieIntroProps> = ({ onComplete }) => {
         )}
       </AnimatePresence>
 
-      {/* Welcome speech bubble — shown in 'speak' phase */}
       <AnimatePresence>
         {phase === 'speak' && (
           <motion.div
@@ -174,7 +155,6 @@ export const GenieIntro: React.FC<GenieIntroProps> = ({ onComplete }) => {
         )}
       </AnimatePresence>
 
-      {/* Sparkles — UNCHANGED */}
       <AnimatePresence>
         {phase !== 'lamp' && sparkles.map(sp => (
           <motion.div
@@ -193,7 +173,6 @@ export const GenieIntro: React.FC<GenieIntroProps> = ({ onComplete }) => {
         ))}
       </AnimatePresence>
 
-      {/* App title — UNCHANGED */}
       <motion.div
         className="absolute text-center"
         style={{ top: '8%', left: '50%', transform: 'translateX(-50%)' }}
@@ -207,7 +186,6 @@ export const GenieIntro: React.FC<GenieIntroProps> = ({ onComplete }) => {
         <p className="text-violet-300 text-sm mt-1">आपका सरकारी साथी • Your Government Companion</p>
       </motion.div>
 
-      {/* Skip button — UNCHANGED */}
       <motion.button
         className="absolute bottom-8 right-8 text-white/40 text-xs hover:text-white/70 transition-colors"
         onClick={onComplete}
